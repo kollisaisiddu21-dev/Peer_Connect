@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Peer Connect — Discover Students | Peer Portal</title>
+  <link rel="icon" type="image/svg+xml" href="assets/icons/logo.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/dashboard.css">
+  <link rel="stylesheet" href="css/resources.css">
+  <link rel="stylesheet" href="css/peers.css">
+  <link rel="stylesheet" href="css/responsive.css">
+</head>
+<body>
+
+  <div class="app-shell">
+    <aside class="sidebar" id="app-sidebar"></aside>
+
+    <div class="app-main">
+      <header class="topbar" id="app-topbar"></header>
+
+      <main class="app-content">
+        <!-- Peer Hero Bar -->
+        <section class="peer-hero-bar">
+          <div>
+            <h1>Discover Your Learning Community</h1>
+            <p>Find students who share your skills, interests and academic goals.</p>
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;" id="peer-match-summary-pill"></div>
+        </section>
+
+        <div id="peer-guest-banner"></div>
+
+        <!-- Incoming Connection Requests Banner -->
+        <section class="requests-banner hidden" id="incoming-requests-banner">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
+            <strong style="font-size:0.96rem;">
+              <i class="fa-solid fa-user-plus text-red"></i>
+              Incoming Connection Requests (<span id="incoming-req-count">0</span>)
+            </strong>
+          </div>
+          <div class="requests-list" id="incoming-requests-list"></div>
+        </section>
+
+        <!-- Search & Multi-Filter Toolbar -->
+        <section class="filter-toolbar" aria-label="Search and Filter Students">
+          <div class="search-bar-lg">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="search" id="peer-search-input" placeholder="Search by Student Name, USN, Department, Technical Skills, or Academic Interests...">
+          </div>
+
+          <div class="peer-filters-grid">
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="peer-filter-dept" class="form-label">Department</label>
+              <select id="peer-filter-dept" class="form-select">
+                <option value="">All Departments</option>
+                <option value="CSE">CSE</option>
+                <option value="ISE">ISE</option>
+                <option value="AIML">AIML</option>
+                <option value="ECE">ECE</option>
+                <option value="ME">ME</option>
+                <option value="CE">CE</option>
+              </select>
+            </div>
+
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="peer-filter-sem" class="form-label">Semester</label>
+              <select id="peer-filter-sem" class="form-select">
+                <option value="">All Semesters</option>
+                <option value="1">Semester 1</option>
+                <option value="2">Semester 2</option>
+                <option value="3">Semester 3</option>
+                <option value="4">Semester 4</option>
+                <option value="5">Semester 5</option>
+                <option value="6">Semester 6</option>
+                <option value="7">Semester 7</option>
+                <option value="8">Semester 8</option>
+              </select>
+            </div>
+
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="peer-filter-lang" class="form-label">Programming Language</label>
+              <select id="peer-filter-lang" class="form-select">
+                <option value="">All Languages</option>
+              </select>
+            </div>
+
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="peer-filter-skill" class="form-label">Development Skills</label>
+              <select id="peer-filter-skill" class="form-select">
+                <option value="">All Skills</option>
+              </select>
+            </div>
+
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="peer-filter-interest" class="form-label">Academic Interests</label>
+              <select id="peer-filter-interest" class="form-select">
+                <option value="">All Interests</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Quick Technical Skill Filter Chips -->
+          <div style="margin-top:16px;">
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;">
+              <span style="font-size:0.8rem; font-weight:700; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.05em;">
+                Quick Skill Filters
+              </span>
+              <button type="button" class="btn btn-ghost btn-sm" id="peer-reset-filters-btn">
+                <i class="fa-solid fa-rotate-left"></i> Reset Filters
+              </button>
+            </div>
+            <div class="skill-quick-chips" id="peer-quick-skill-chips"></div>
+          </div>
+        </section>
+
+        <!-- Results Meta & Sort -->
+        <div class="results-meta" style="flex-wrap:wrap; gap:12px;">
+          <span id="peer-results-count">Showing 0 students</span>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <label for="peer-sort-select" style="font-size:0.86rem;">Sort:</label>
+            <select id="peer-sort-select" class="form-select" style="width:auto; padding:6px 12px; font-size:0.86rem;">
+              <option value="match">Highest Skills Match %</option>
+              <option value="name">Name (A–Z)</option>
+              <option value="semester">Semester</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Peer Cards Grid -->
+        <section class="peers-grid" id="peers-grid"></section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Detailed Peer Profile Modal -->
+  <div class="modal-backdrop" id="peer-detail-modal">
+    <div class="modal modal-lg" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h3 class="modal-title" id="peer-modal-title">Student Profile</h3>
+        <button type="button" class="modal-close" data-close-modal="peer-detail-modal" aria-label="Close">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="modal-body" id="peer-modal-body"></div>
+      <div class="modal-footer" id="peer-modal-footer"></div>
+    </div>
+  </div>
+
+  <script src="js/storage.js"></script>
+  <script src="js/main.js"></script>
+  <script src="js/peers.js"></script>
+</body>
+</html>

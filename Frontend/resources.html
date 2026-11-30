@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Academic Resources — Peer Portal</title>
+  <link rel="icon" type="image/svg+xml" href="assets/icons/logo.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/dashboard.css">
+  <link rel="stylesheet" href="css/resources.css">
+  <link rel="stylesheet" href="css/responsive.css">
+</head>
+<body>
+
+  <div class="app-shell">
+    <aside class="sidebar" id="app-sidebar"></aside>
+
+    <div class="app-main">
+      <header class="topbar" id="app-topbar"></header>
+
+      <main class="app-content">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Academic Resources</h1>
+            <p class="page-subtitle">Discover, access and share academic materials with your college community.</p>
+          </div>
+          <a href="upload-resource.html" class="btn btn-primary">
+            <i class="fa-solid fa-cloud-arrow-up"></i> Upload Resource
+          </a>
+        </div>
+
+        <div id="resources-guest-banner"></div>
+
+        <!-- Category Quick Pills -->
+        <div class="category-pills" id="resource-category-pills"></div>
+
+        <!-- Search & Filter Toolbar -->
+        <section class="filter-toolbar" aria-label="Search and Filter Resources">
+          <div class="search-bar-lg">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="search" id="res-search-input" placeholder="Search by resource title, subject, keywords, or description...">
+          </div>
+
+          <div class="filters-row">
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="filter-dept" class="form-label">Department</label>
+              <select id="filter-dept" class="form-select">
+                <option value="">All Departments</option>
+                <option value="CSE">CSE</option>
+                <option value="ISE">ISE</option>
+                <option value="AIML">AIML</option>
+                <option value="ECE">ECE</option>
+                <option value="ME">ME</option>
+                <option value="CE">CE</option>
+              </select>
+            </div>
+
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="filter-sem" class="form-label">Semester</label>
+              <select id="filter-sem" class="form-select">
+                <option value="">All Semesters</option>
+                <option value="1">Semester 1</option>
+                <option value="2">Semester 2</option>
+                <option value="3">Semester 3</option>
+                <option value="4">Semester 4</option>
+                <option value="5">Semester 5</option>
+                <option value="6">Semester 6</option>
+                <option value="7">Semester 7</option>
+                <option value="8">Semester 8</option>
+              </select>
+            </div>
+
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="filter-subject" class="form-label">Subject</label>
+              <select id="filter-subject" class="form-select">
+                <option value="">All Subjects</option>
+              </select>
+            </div>
+
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="filter-type" class="form-label">Resource Type</label>
+              <select id="filter-type" class="form-select">
+                <option value="">All Types</option>
+              </select>
+            </div>
+
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="filter-date" class="form-label">Upload Date</label>
+              <select id="filter-date" class="form-select">
+                <option value="">Any Time</option>
+                <option value="7">Last 7 Days</option>
+                <option value="30">Last 30 Days</option>
+                <option value="365">This Year</option>
+              </select>
+            </div>
+
+            <div class="form-group" style="margin-bottom:0;">
+              <label for="sort-resources" class="form-label">Sort By</label>
+              <select id="sort-resources" class="form-select">
+                <option value="newest">Newest First</option>
+                <option value="oldest">Oldest First</option>
+                <option value="popular">Most Popular</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="display:flex; justify-content:flex-end; margin-top:12px;">
+            <button type="button" class="btn btn-ghost btn-sm" id="reset-res-filters-btn">
+              <i class="fa-solid fa-rotate-left"></i> Reset Filters
+            </button>
+          </div>
+        </section>
+
+        <!-- Results Meta -->
+        <div class="results-meta">
+          <span id="res-results-count">Showing 0 resources</span>
+        </div>
+
+        <!-- Resource Grid -->
+        <section class="resources-grid" id="resources-grid"></section>
+      </main>
+    </div>
+  </div>
+
+  <script src="js/storage.js"></script>
+  <script src="js/main.js"></script>
+  <script src="js/resources.js"></script>
+</body>
+</html>

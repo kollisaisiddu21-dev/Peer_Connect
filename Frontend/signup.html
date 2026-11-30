@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Student Registration — Peer Portal</title>
+  <link rel="icon" type="image/svg+xml" href="assets/icons/logo.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/auth.css">
+  <link rel="stylesheet" href="css/responsive.css">
+</head>
+<body data-auth-page="signup">
+
+  <div class="auth-page">
+    <!-- Left Brand Column -->
+    <aside class="auth-brand-panel">
+      <div>
+        <a href="index.html" class="brand-logo">
+          <span class="brand-mark">P</span>
+          <span>Peer <em>Portal</em></span>
+        </a>
+      </div>
+
+      <div class="auth-panel-copy">
+        <h1>Join Your Campus Learning Community.</h1>
+        <p>
+          Build a structured academic profile so peers can find you by branch, semester, programming languages, and shared technical goals.
+        </p>
+        <div class="auth-feature-list">
+          <div class="auth-feature-item">
+            <i class="fa-solid fa-id-badge"></i>
+            <span>Validated USN &amp; academic branch profile</span>
+          </div>
+          <div class="auth-feature-item">
+            <i class="fa-solid fa-code"></i>
+            <span>Showcase technical skills &amp; programming stack</span>
+          </div>
+          <div class="auth-feature-item">
+            <i class="fa-solid fa-percent"></i>
+            <span>Unlock transparent Peer Connect match scores</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="auth-panel-footer">
+        Already registered? <a href="login.html" style="color:var(--white); font-weight:700; text-decoration:underline;">Login here</a>
+      </div>
+    </aside>
+
+    <!-- Right Registration Form Column -->
+    <main class="auth-form-panel">
+      <div class="auth-card auth-card-wide">
+        <div class="auth-card-header">
+          <h2>Student Registration</h2>
+          <p>Complete your personal, academic, and skill profile to get started.</p>
+        </div>
+
+        <form id="signup-form" novalidate>
+          <!-- Section 1: Personal Information -->
+          <div class="auth-section-title">
+            <i class="fa-solid fa-user-check"></i> Personal Information
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Profile Picture (Optional)</label>
+            <div class="avatar-upload-row">
+              <div class="avatar avatar-md" id="signup-avatar-preview">PP</div>
+              <div>
+                <input type="file" id="signup-avatar-input" accept="image/png,image/jpeg,image/webp" class="hidden">
+                <label for="signup-avatar-input" class="btn btn-outline btn-sm" style="cursor:pointer;">
+                  <i class="fa-solid fa-camera"></i> Choose Image
+                </label>
+                <div class="form-hint" style="margin-top:4px;">PNG, JPG or WebP. Stored locally in your profile.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="signup-fullname" class="form-label">Full Name <span class="required">*</span></label>
+              <input type="text" id="signup-fullname" class="form-control" placeholder="e.g., Kavya Hegde" required>
+              <div class="error-text" id="err-fullname"></div>
+            </div>
+
+            <div class="form-group">
+              <label for="signup-usn" class="form-label">USN <span class="required">*</span></label>
+              <input type="text" id="signup-usn" class="form-control mono" placeholder="01FE25BCS402" maxlength="12" required style="text-transform:uppercase;">
+              <div class="form-hint" id="usn-format-hint">Format: 01FE25BCS402 (2 digits, 2 uppercase letters, 2 digits, 3 branch letters, 3 digits)</div>
+              <div class="error-text" id="err-usn"></div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="signup-email" class="form-label">Email Address <span class="required">*</span></label>
+            <input type="email" id="signup-email" class="form-control" placeholder="e.g., kavya.hegde@college.edu" required>
+            <div class="error-text" id="err-email"></div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="signup-password" class="form-label">Password <span class="required">*</span></label>
+              <div class="input-with-icon">
+                <i class="fa-solid fa-lock"></i>
+                <input type="password" id="signup-password" class="form-control" placeholder="Min. 6 characters" required style="padding-right:42px;">
+                <button type="button" class="toggle-password" data-toggle-pw="signup-password" aria-label="Show password">
+                  <i class="fa-regular fa-eye"></i>
+                </button>
+              </div>
+              <div class="error-text" id="err-password"></div>
+            </div>
+
+            <div class="form-group">
+              <label for="signup-confirm-password" class="form-label">Confirm Password <span class="required">*</span></label>
+              <div class="input-with-icon">
+                <i class="fa-solid fa-lock"></i>
+                <input type="password" id="signup-confirm-password" class="form-control" placeholder="Re-enter password" required style="padding-right:42px;">
+                <button type="button" class="toggle-password" data-toggle-pw="signup-confirm-password" aria-label="Show password">
+                  <i class="fa-regular fa-eye"></i>
+                </button>
+              </div>
+              <div class="error-text" id="err-confirm-password"></div>
+            </div>
+          </div>
+
+          <!-- Section 2: Academic Information -->
+          <div class="auth-section-title">
+            <i class="fa-solid fa-building-columns"></i> Academic Information
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="signup-college" class="form-label">College Name <span class="required">*</span></label>
+              <input type="text" id="signup-college" class="form-control" value="RV Institute of Technology" required>
+              <div class="error-text" id="err-college"></div>
+            </div>
+
+            <div class="form-group">
+              <label for="signup-department" class="form-label">Department / Branch <span class="required">*</span></label>
+              <select id="signup-department" class="form-select" required>
+                <option value="">Select Department</option>
+                <option value="CSE">CSE — Computer Science &amp; Engineering</option>
+                <option value="ISE">ISE — Information Science &amp; Engineering</option>
+                <option value="AIML">AIML — AI &amp; Machine Learning</option>
+                <option value="ECE">ECE — Electronics &amp; Communication</option>
+                <option value="ME">ME — Mechanical Engineering</option>
+                <option value="CE">CE — Civil Engineering</option>
+              </select>
+              <div class="error-text" id="err-department"></div>
+            </div>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label for="signup-semester" class="form-label">Semester <span class="required">*</span></label>
+              <select id="signup-semester" class="form-select" required>
+                <option value="">Select Semester</option>
+                <option value="1">1st Semester</option>
+                <option value="2">2nd Semester</option>
+                <option value="3">3rd Semester</option>
+                <option value="4">4th Semester</option>
+                <option value="5">5th Semester</option>
+                <option value="6">6th Semester</option>
+                <option value="7">7th Semester</option>
+                <option value="8">8th Semester</option>
+              </select>
+              <div class="error-text" id="err-semester"></div>
+            </div>
+
+            <div class="form-group">
+              <label for="signup-year" class="form-label">Academic Year <span class="required">*</span></label>
+              <select id="signup-year" class="form-select" required>
+                <option value="">Select Year</option>
+                <option value="1st Year">1st Year</option>
+                <option value="2nd Year">2nd Year</option>
+                <option value="3rd Year">3rd Year</option>
+                <option value="4th Year">4th Year</option>
+              </select>
+              <div class="error-text" id="err-year"></div>
+            </div>
+          </div>
+
+          <!-- Section 3: Skills and Interests -->
+          <div class="auth-section-title">
+            <i class="fa-solid fa-laptop-code"></i> Skills &amp; Interests
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Programming Languages <span class="required">*</span></label>
+            <div class="chip-selector" id="lang-chips"></div>
+            <div class="error-text" id="err-langs"></div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Technical Skills <span class="required">*</span></label>
+            <div class="chip-selector" id="tech-chips"></div>
+            <div style="display:flex; gap:8px; margin-top:8px;">
+              <input type="text" id="custom-skill-input" class="form-control" placeholder="Add another skill (e.g., Docker, Figma)">
+              <button type="button" id="add-custom-skill-btn" class="btn btn-outline btn-sm">Add</button>
+            </div>
+            <div class="error-text" id="err-skills"></div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Areas of Interest <span class="required">*</span></label>
+            <div class="chip-selector" id="interest-chips"></div>
+            <div class="error-text" id="err-interests"></div>
+          </div>
+
+          <div class="form-group">
+            <label for="signup-goals" class="form-label">Learning Goals <span class="required">*</span></label>
+            <input type="text" id="signup-goals" class="form-control" placeholder="e.g., Master DSA, build a full-stack capstone project" required>
+            <div class="error-text" id="err-goals"></div>
+          </div>
+
+          <div class="form-group">
+            <label for="signup-about" class="form-label">Short Introduction / About Me <span class="required">*</span></label>
+            <textarea id="signup-about" class="form-textarea" placeholder="Tell peers about your academic strengths, projects, or what you'd like to collaborate on..." required></textarea>
+            <div class="error-text" id="err-about"></div>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-block btn-lg">
+            <i class="fa-solid fa-user-plus"></i> Create Student Account
+          </button>
+        </form>
+
+        <div class="auth-footer-note">
+          Already have an account? <a href="login.html" class="link-red">Login to Peer Portal</a>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="js/storage.js"></script>
+  <script src="js/main.js"></script>
+  <script src="js/auth.js"></script>
+</body>
+</html>

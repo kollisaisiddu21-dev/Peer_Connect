@@ -1,0 +1,137 @@
+/* ==========================================================================
+   STUDENT PROFILE — profile.html
+   ========================================================================== */
+
+.profile-hero-card {
+  background: var(--white);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+  margin-bottom: 24px;
+}
+
+.profile-cover {
+  height: 120px;
+  background: linear-gradient(120deg, var(--secondary-black) 0%, #262626 65%, var(--primary-red) 140%);
+}
+
+.profile-hero-body {
+  padding: 0 28px 26px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-top: -42px;
+}
+
+.profile-identity-wrap {
+  display: flex;
+  align-items: flex-end;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.profile-identity-wrap .avatar-xl {
+  border: 4px solid var(--white);
+  box-shadow: var(--shadow-md);
+}
+
+.profile-main-info {
+  padding-top: 46px;
+}
+
+.profile-main-info h1 {
+  font-size: 1.6rem;
+  margin-bottom: 4px;
+}
+
+.profile-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 0.87rem;
+  color: var(--text-secondary);
+}
+
+.profile-meta-strip span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.profile-layout {
+  display: grid;
+  grid-template-columns: 1.35fr 0.95fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.info-list {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+}
+
+.info-item {
+  background: var(--bg-light);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+}
+
+.info-item-label {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 4px;
+}
+
+.info-item-value {
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: var(--secondary-black);
+}
+
+.project-item {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  margin-bottom: 12px;
+  background: var(--bg-light);
+}
+
+.project-item:last-child {
+  margin-bottom: 0;
+}
+
+.project-item h4 {
+  font-size: 1rem;
+  margin-bottom: 5px;
+}
+
+.project-item p {
+  font-size: 0.87rem;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.connection-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--bg-light);
+}
+
+.connection-row:last-child {
+  border-bottom: none;
+}
+
+.connection-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}

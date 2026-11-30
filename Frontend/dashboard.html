@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Student Dashboard — Peer Portal</title>
+  <link rel="icon" type="image/svg+xml" href="assets/icons/logo.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/dashboard.css">
+  <link rel="stylesheet" href="css/peers.css">
+  <link rel="stylesheet" href="css/responsive.css">
+</head>
+<body>
+
+  <div class="app-shell">
+    <aside class="sidebar" id="app-sidebar"></aside>
+
+    <div class="app-main">
+      <header class="topbar" id="app-topbar"></header>
+
+      <main class="app-content">
+        <!-- Welcome Banner -->
+        <section class="welcome-banner">
+          <div>
+            <div id="dash-student-meta" style="margin-bottom:8px;"></div>
+            <h1 id="dash-welcome-title">Welcome Back!</h1>
+            <p>Continue learning, sharing resources and connecting with your academic community.</p>
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap; position:relative; z-index:1;">
+            <a href="upload-resource.html" class="btn btn-primary btn-sm">
+              <i class="fa-solid fa-cloud-arrow-up"></i> Upload Study Material
+            </a>
+            <a href="peer-connect.html" class="btn btn-outline btn-sm" style="background:rgba(255,255,255,0.1); color:var(--white); border-color:rgba(255,255,255,0.25);">
+              <i class="fa-solid fa-user-group"></i> Find Peers
+            </a>
+          </div>
+        </section>
+
+        <!-- Statistics Cards -->
+        <section class="kpi-grid" aria-label="Dashboard Summary">
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">Total Academic Resources</div>
+              <div class="kpi-value" id="kpi-total-resources">0</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-book"></i></div>
+          </div>
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">My Uploaded Resources</div>
+              <div class="kpi-value" id="kpi-my-uploads">0</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-cloud-arrow-up"></i></div>
+          </div>
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">Bookmarked Resources</div>
+              <div class="kpi-value" id="kpi-bookmarks">0</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-bookmark"></i></div>
+          </div>
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">Available Students</div>
+              <div class="kpi-value" id="kpi-students">0</div>
+            </div>
+            <div class="kpi-icon"><i class="fa-solid fa-users"></i></div>
+          </div>
+        </section>
+
+        <!-- Main Dashboard Grid -->
+        <div class="dashboard-grid">
+          <!-- Left Column -->
+          <div>
+            <!-- Recent Academic Resources -->
+            <section class="panel-card">
+              <div class="panel-header">
+                <h2 class="panel-title"><i class="fa-solid fa-clock-rotate-left"></i> Recent Academic Resources</h2>
+                <a href="resources.html" class="link-red" style="font-size:0.86rem;">View All <i class="fa-solid fa-arrow-right"></i></a>
+              </div>
+              <div id="dash-recent-resources" style="display:flex; flex-direction:column; gap:12px;"></div>
+            </section>
+
+            <!-- Recommended Peers -->
+            <section class="panel-card">
+              <div class="panel-header">
+                <h2 class="panel-title"><i class="fa-solid fa-sparkles"></i> Recommended Peers For You</h2>
+                <a href="peer-connect.html" class="link-red" style="font-size:0.86rem;">Discover All <i class="fa-solid fa-arrow-right"></i></a>
+              </div>
+              <div id="dash-recommended-peers" class="grid-2" style="gap:14px;"></div>
+            </section>
+          </div>
+
+          <!-- Right Column -->
+          <div>
+            <!-- Quick Actions -->
+            <section class="panel-card">
+              <div class="panel-header">
+                <h2 class="panel-title"><i class="fa-solid fa-bolt"></i> Quick Actions</h2>
+              </div>
+              <div class="quick-actions-grid">
+                <a href="upload-resource.html" class="quick-action-btn">
+                  <i class="fa-solid fa-cloud-arrow-up"></i>
+                  <div>
+                    <div style="font-weight:700; font-size:0.88rem;">Upload Study Material</div>
+                    <div style="font-size:0.76rem; color:var(--text-secondary);">Share PDF, DOC, PPT</div>
+                  </div>
+                </a>
+                <a href="peer-connect.html" class="quick-action-btn">
+                  <i class="fa-solid fa-user-plus"></i>
+                  <div>
+                    <div style="font-weight:700; font-size:0.88rem;">Find Learning Partners</div>
+                    <div style="font-size:0.76rem; color:var(--text-secondary);">Skill-matched peers</div>
+                  </div>
+                </a>
+                <a href="resources.html" class="quick-action-btn">
+                  <i class="fa-solid fa-magnifying-glass"></i>
+                  <div>
+                    <div style="font-weight:700; font-size:0.88rem;">Explore Resources</div>
+                    <div style="font-size:0.76rem; color:var(--text-secondary);">Notes, PYQs &amp; labs</div>
+                  </div>
+                </a>
+                <a href="profile.html" class="quick-action-btn">
+                  <i class="fa-solid fa-user-pen"></i>
+                  <div>
+                    <div style="font-weight:700; font-size:0.88rem;">Update Profile</div>
+                    <div style="font-size:0.76rem; color:var(--text-secondary);">Edit skills &amp; goals</div>
+                  </div>
+                </a>
+              </div>
+            </section>
+
+            <!-- Incoming Connection Requests -->
+            <section class="panel-card" id="dash-requests-panel">
+              <div class="panel-header">
+                <h2 class="panel-title"><i class="fa-solid fa-user-check"></i> Connection Requests</h2>
+                <span class="badge badge-red" id="dash-req-count">0</span>
+              </div>
+              <div id="dash-incoming-requests"></div>
+            </section>
+
+            <!-- Recent Activity -->
+            <section class="panel-card">
+              <div class="panel-header">
+                <h2 class="panel-title"><i class="fa-solid fa-list-check"></i> Recent Activity</h2>
+              </div>
+              <div class="activity-list" id="dash-activity-list"></div>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script src="js/storage.js"></script>
+  <script src="js/main.js"></script>
+  <script src="js/dashboard.js"></script>
+</body>
+</html>

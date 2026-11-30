@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Student Profile — Peer Portal</title>
+  <link rel="icon" type="image/svg+xml" href="assets/icons/logo.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/dashboard.css">
+  <link rel="stylesheet" href="css/profile.css">
+  <link rel="stylesheet" href="css/responsive.css">
+</head>
+<body>
+
+  <div class="app-shell">
+    <aside class="sidebar" id="app-sidebar"></aside>
+
+    <div class="app-main">
+      <header class="topbar" id="app-topbar"></header>
+
+      <main class="app-content">
+        <!-- Profile Hero Card -->
+        <section class="profile-hero-card">
+          <div class="profile-cover"></div>
+          <div class="profile-hero-body">
+            <div class="profile-identity-wrap">
+              <div id="prof-avatar-holder"></div>
+              <div class="profile-main-info">
+                <h1 id="prof-fullname">Student Name</h1>
+                <div class="profile-meta-strip" id="prof-meta-strip"></div>
+              </div>
+            </div>
+            <div id="prof-header-actions" style="display:flex; gap:10px; flex-wrap:wrap;"></div>
+          </div>
+        </section>
+
+        <!-- Profile Main Layout -->
+        <div class="profile-layout">
+          <div>
+            <!-- About Me -->
+            <section class="panel-card">
+              <div class="panel-header">
+                <h2 class="panel-title"><i class="fa-solid fa-user"></i> About Me</h2>
+              </div>
+              <p id="prof-about" style="color:var(--text-primary); font-size:0.95rem;"></p>
+            </section>
+
+            <!-- Academic Information -->
+            <section class="panel-card">
+              <div class="panel-header">
+                <h2 class="panel-title"><i class="fa-solid fa-graduation-cap"></i> Academic Details</h2>
+              </div>
+              <div class="info-list" id="prof-academic-grid"></div>
+            </section>
+
+            <!-- Projects -->
+            <section class="panel-card">
+              <div class="panel-header">
+                <h2 class="panel-title"><i class="fa-solid fa-code-branch"></i> Projects</h2>
+                <button type="button" class="btn btn-outline btn-sm hidden" id="add-project-btn">
+                  <i class="fa-solid fa-plus"></i> Add Project
+                </button>
+              </div>
+              <div id="prof-projects-list"></div>
+            </section>
+          </div>
+
+          <div>
+            <!-- Technical Skills -->
+            <section class="panel-card">
+              <div class="panel-header">
+                <h2 class="panel-title"><i class="fa-solid fa-laptop-code"></i> Technical Skills &amp; Languages</h2>
+              </div>
+              <div style="margin-bottom:14px;">
+                <div style="font-size:0.78rem; font-weight:700; color:var(--text-secondary); text-transform:uppercase; margin-bottom:8px;">Programming Languages</div>
+                <div class="tag-list" id="prof-langs-list"></div>
+              </div>
+              <div>
+                <div style="font-size:0.78rem; font-weight:700; color:var(--text-secondary); text-transform:uppercase; margin-bottom:8px;">Technical Skills</div>
+                <div class="tag-list" id="prof-skills-list"></div>
+              </div>
+            </section>
+
+            <!-- Academic Interests -->
+            <section class="panel-card">
+              <div class="panel-header">
+                <h2 class="panel-title"><i class="fa-solid fa-compass"></i> Academic Interests</h2>
+              </div>
+              <div class="tag-list" id="prof-interests-list"></div>
+            </section>
+
+            <!-- Learning Goals -->
+            <section class="panel-card">
+              <div class="panel-header">
+                <h2 class="panel-title"><i class="fa-solid fa-bullseye"></i> Learning Goals</h2>
+              </div>
+              <p id="prof-goals" style="font-size:0.93rem; color:var(--text-primary); background:var(--bg-light); padding:14px; border-radius:var(--radius-sm);"></p>
+            </section>
+
+            <!-- Connections -->
+            <section class="panel-card">
+              <div class="panel-header">
+                <h2 class="panel-title"><i class="fa-solid fa-handshake"></i> Connections (<span id="prof-conn-count">0</span>)</h2>
+              </div>
+              <div id="prof-connections-list"></div>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Edit Profile Modal -->
+  <div class="modal-backdrop" id="edit-profile-modal">
+    <div class="modal modal-lg" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h3 class="modal-title">Edit Student Profile</h3>
+        <button type="button" class="modal-close" data-close-modal="edit-profile-modal" aria-label="Close">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <form id="edit-profile-form" novalidate>
+        <div class="modal-body">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+            <div class="form-group">
+              <label for="ep-fullname" class="form-label">Full Name <span class="required">*</span></label>
+              <input type="text" id="ep-fullname" class="form-control" required>
+            </div>
+            <div class="form-group">
+              <label for="ep-college" class="form-label">College Name <span class="required">*</span></label>
+              <input type="text" id="ep-college" class="form-control" required>
+            </div>
+            <div class="form-group">
+              <label for="ep-dept" class="form-label">Department</label>
+              <select id="ep-dept" class="form-select">
+                <option value="CSE">CSE</option>
+                <option value="ISE">ISE</option>
+                <option value="AIML">AIML</option>
+                <option value="ECE">ECE</option>
+                <option value="ME">ME</option>
+                <option value="CE">CE</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="ep-sem" class="form-label">Semester</label>
+              <select id="ep-sem" class="form-select">
+                <option value="1">1</option><option value="2">2</option>
+                <option value="3">3</option><option value="4">4</option>
+                <option value="5">5</option><option value="6">6</option>
+                <option value="7">7</option><option value="8">8</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="ep-year" class="form-label">Academic Year</label>
+            <select id="ep-year" class="form-select">
+              <option value="1st Year">1st Year</option>
+              <option value="2nd Year">2nd Year</option>
+              <option value="3rd Year">3rd Year</option>
+              <option value="4th Year">4th Year</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="ep-langs" class="form-label">Programming Languages (comma-separated)</label>
+            <input type="text" id="ep-langs" class="form-control" placeholder="C++, Python, JavaScript">
+          </div>
+
+          <div class="form-group">
+            <label for="ep-skills" class="form-label">Technical Skills (comma-separated)</label>
+            <input type="text" id="ep-skills" class="form-control" placeholder="Data Structures and Algorithms, MySQL, React">
+          </div>
+
+          <div class="form-group">
+            <label for="ep-interests" class="form-label">Academic Interests (comma-separated)</label>
+            <input type="text" id="ep-interests" class="form-control" placeholder="Competitive Programming, Web Development">
+          </div>
+
+          <div class="form-group">
+            <label for="ep-goals" class="form-label">Learning Goals</label>
+            <input type="text" id="ep-goals" class="form-control">
+          </div>
+
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="ep-about" class="form-label">About Me</label>
+            <textarea id="ep-about" class="form-textarea"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline btn-sm" data-close-modal="edit-profile-modal">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add Project Modal -->
+  <div class="modal-backdrop" id="add-project-modal">
+    <div class="modal modal-sm" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h3 class="modal-title">Add Student Project</h3>
+        <button type="button" class="modal-close" data-close-modal="add-project-modal" aria-label="Close">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <form id="add-project-form" novalidate>
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="proj-title" class="form-label">Project Title <span class="required">*</span></label>
+            <input type="text" id="proj-title" class="form-control" placeholder="e.g., Campus Bus Tracker" required>
+          </div>
+          <div class="form-group">
+            <label for="proj-desc" class="form-label">Description <span class="required">*</span></label>
+            <textarea id="proj-desc" class="form-textarea" placeholder="What does this project do?" required></textarea>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label for="proj-tech" class="form-label">Technologies Used</label>
+            <input type="text" id="proj-tech" class="form-control" placeholder="e.g., HTML, CSS, JavaScript, MySQL">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline btn-sm" data-close-modal="add-project-modal">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm">Add Project</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="js/storage.js"></script>
+  <script src="js/main.js"></script>
+  <script src="js/profile.js"></script>
+</body>
+</html>

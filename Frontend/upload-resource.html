@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Upload Resource — Peer Portal</title>
+  <link rel="icon" type="image/svg+xml" href="assets/icons/logo.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/dashboard.css">
+  <link rel="stylesheet" href="css/resources.css">
+  <link rel="stylesheet" href="css/responsive.css">
+</head>
+<body>
+
+  <div class="app-shell">
+    <aside class="sidebar" id="app-sidebar"></aside>
+
+    <div class="app-main">
+      <header class="topbar" id="app-topbar"></header>
+
+      <main class="app-content">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Share Your Knowledge</h1>
+            <p class="page-subtitle">Upload useful academic materials and help other students learn better.</p>
+          </div>
+          <a href="my-uploads.html" class="btn btn-outline">
+            <i class="fa-solid fa-folder-open"></i> View My Uploads
+          </a>
+        </div>
+
+        <div class="upload-layout">
+          <section class="panel-card">
+            <form id="upload-resource-form" novalidate>
+              <div class="form-group">
+                <label for="up-title" class="form-label">Resource Title <span class="required">*</span></label>
+                <input type="text" id="up-title" class="form-control" placeholder="e.g., Operating Systems Unit 3 Deadlocks Notes" required>
+                <div class="error-text" id="err-up-title"></div>
+              </div>
+
+              <div class="form-group">
+                <label for="up-description" class="form-label">Description <span class="required">*</span></label>
+                <textarea id="up-description" class="form-textarea" placeholder="Briefly describe what topics, chapters, or solved examples are included..." required></textarea>
+                <div class="error-text" id="err-up-desc"></div>
+              </div>
+
+              <div class="form-grid-2" style="display:grid; grid-template-columns:repeat(2,1fr); gap:14px;">
+                <div class="form-group">
+                  <label for="up-department" class="form-label">Department <span class="required">*</span></label>
+                  <select id="up-department" class="form-select" required>
+                    <option value="">Select Department</option>
+                    <option value="CSE">CSE</option>
+                    <option value="ISE">ISE</option>
+                    <option value="AIML">AIML</option>
+                    <option value="ECE">ECE</option>
+                    <option value="ME">ME</option>
+                    <option value="CE">CE</option>
+                  </select>
+                  <div class="error-text" id="err-up-dept"></div>
+                </div>
+
+                <div class="form-group">
+                  <label for="up-semester" class="form-label">Semester <span class="required">*</span></label>
+                  <select id="up-semester" class="form-select" required>
+                    <option value="">Select Semester</option>
+                    <option value="1">Semester 1</option>
+                    <option value="2">Semester 2</option>
+                    <option value="3">Semester 3</option>
+                    <option value="4">Semester 4</option>
+                    <option value="5">Semester 5</option>
+                    <option value="6">Semester 6</option>
+                    <option value="7">Semester 7</option>
+                    <option value="8">Semester 8</option>
+                  </select>
+                  <div class="error-text" id="err-up-sem"></div>
+                </div>
+              </div>
+
+              <div class="form-grid-2" style="display:grid; grid-template-columns:repeat(2,1fr); gap:14px;">
+                <div class="form-group">
+                  <label for="up-subject" class="form-label">Subject <span class="required">*</span></label>
+                  <input type="text" id="up-subject" class="form-control" placeholder="e.g., Operating Systems" required>
+                  <div class="error-text" id="err-up-subj"></div>
+                </div>
+
+                <div class="form-group">
+                  <label for="up-type" class="form-label">Resource Type <span class="required">*</span></label>
+                  <select id="up-type" class="form-select" required></select>
+                  <div class="error-text" id="err-up-type"></div>
+                </div>
+              </div>
+
+              <div class="form-grid-2" style="display:grid; grid-template-columns:repeat(2,1fr); gap:14px;">
+                <div class="form-group">
+                  <label for="up-keywords" class="form-label">Keywords (Comma separated)</label>
+                  <input type="text" id="up-keywords" class="form-control" placeholder="e.g., deadlock, semaphore, unit3">
+                </div>
+
+                <div class="form-group">
+                  <label for="up-visibility" class="form-label">Visibility Settings <span class="required">*</span></label>
+                  <select id="up-visibility" class="form-select" required>
+                    <option value="Public">Public — All Students</option>
+                    <option value="Department Only">Department Only</option>
+                    <option value="Private">Private — Only Me</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Drag & Drop File Upload Box -->
+              <div class="form-group">
+                <label class="form-label">Upload File <span class="required">*</span></label>
+                <div class="dropzone" id="upload-dropzone" tabindex="0" role="button" aria-label="Drag and drop file upload">
+                  <div class="dropzone-icon"><i class="fa-solid fa-cloud-arrow-up"></i></div>
+                  <h3 style="font-size:1.05rem; margin-bottom:4px;">Drag &amp; drop your academic file here</h3>
+                  <p style="font-size:0.86rem; color:var(--text-secondary); margin-bottom:14px;">
+                    Supported formats: PDF, DOC, DOCX, PPT, PPTX (Max 15 MB)
+                  </p>
+                  <input type="file" id="up-file-input" class="hidden" accept=".pdf,.doc,.docx,.ppt,.pptx">
+                  <button type="button" class="btn btn-outline btn-sm" id="browse-file-btn">
+                    <i class="fa-solid fa-folder-open"></i> Browse Files
+                  </button>
+                </div>
+
+                <div class="selected-file-card hidden" id="selected-file-card">
+                  <div class="selected-file-info">
+                    <i class="fa-solid fa-file-circle-check" style="font-size:1.4rem; color:var(--primary-red);"></i>
+                    <div style="min-width:0;">
+                      <div class="selected-file-name" id="sel-file-name">filename.pdf</div>
+                      <div style="font-size:0.78rem; color:var(--text-secondary);" id="sel-file-meta">PDF • 0 KB</div>
+                    </div>
+                  </div>
+                  <button type="button" class="btn btn-ghost btn-sm" id="remove-file-btn" style="color:var(--primary-red);">
+                    <i class="fa-solid fa-trash"></i> Remove
+                  </button>
+                </div>
+
+                <div class="error-text" id="err-up-file"></div>
+              </div>
+
+              <button type="submit" class="btn btn-primary btn-lg" id="submit-upload-btn">
+                <i class="fa-solid fa-paper-plane"></i> Publish Academic Resource
+              </button>
+            </form>
+          </section>
+
+          <!-- Upload Guidelines Sidebar Card -->
+          <aside>
+            <div class="panel-card">
+              <h2 class="panel-title" style="margin-bottom:14px;"><i class="fa-solid fa-circle-check"></i> Upload Guidelines</h2>
+              <ul style="display:flex; flex-direction:column; gap:12px; font-size:0.88rem; color:var(--text-secondary);">
+                <li><strong style="color:var(--secondary-black);">Supported Formats:</strong> PDF, DOC, DOCX, PPT, PPTX up to 15 MB.</li>
+                <li><strong style="color:var(--secondary-black);">Real Local Storage:</strong> Uploaded file bytes are stored persistently in browser <span class="mono">IndexedDB</span>, while metadata syncs via <span class="mono">localStorage</span>.</li>
+                <li><strong style="color:var(--secondary-black);">Clear Titles:</strong> Include unit numbers or exam years so peers find materials fast.</li>
+                <li><strong style="color:var(--secondary-black);">Future Backend Ready:</strong> Prepared for <span class="mono">multipart/form-data</span> upload to Node.js + Express.</li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script src="js/storage.js"></script>
+  <script src="js/main.js"></script>
+  <script src="js/upload.js"></script>
+</body>
+</html>
