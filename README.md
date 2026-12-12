@@ -2,101 +2,121 @@
 
 > **Learn Together. Share Knowledge. Grow Together.**
 
-Peer Connect (branded as **Peer Portal** in the UI) is a full-stack academic resource sharing and peer collaboration platform built for college students. It combines a structured academic resource library with skill- and interest-based peer discovery, connection management, notifications, and role-based administrative moderation.
+Peer Connect (branded as **Peer Portal** in the UI) is a full-stack academic resource sharing and peer collaboration platform built for college students. It unifies a searchable Academic Resource Library, private cloud file storage, skill- and interest-based peer discovery, connection management, notifications, and role-based administrative moderation.
 
 ---
 
-## 1. Project Overview
+## Live Deployment
 
-Students frequently rely on scattered chat groups and unindexed drives to share lecture notes, question papers, and lab manuals, while struggling to find classmates with complementary technical skills for projects and hackathons. Peer Connect centralizes verified academic resources and structured student profiles into a single web application backed by a TypeScript/Express REST API and a relational MySQL database.
+- **Frontend Web App:** [https://peerconnect-pi.vercel.app/](https://peerconnect-pi.vercel.app/)
+- **Backend API:** `https://peer-connect-api.vercel.app`
+- **Backend API Base Path:** `/api/v1` (proxied from the frontend via `/api/*` rewrites)
 
 ---
 
-## 2. Problem Statement
+## 1. Project Overview & Problem Statement
 
-- Academic materials (notes, previous-year question papers, tutorials, lab records) are fragmented across informal messaging channels with no department, semester, or subject indexing.
+### Overview
+College students frequently rely on scattered chat groups and unindexed drives to share lecture notes, question papers, and lab manuals, while struggling to find classmates with complementary technical skills for projects and hackathons. Peer Connect centralizes academic resources and structured student profiles into a single web application powered by an Express/TypeScript REST API, **TiDB Cloud** (MySQL-compatible relational database), **Supabase Storage** (private object bucket), and **Vercel**.
+
+### Problem Statement
+- Academic materials (notes, previous-year question papers, tutorials, lab manuals) are fragmented across informal messaging channels with no department, semester, or subject indexing.
 - Students lack a dedicated campus directory to discover peers by branch, semester, programming languages, technical skills, and learning goals.
-- Informal resource sharing lacks moderation, reporting, visibility controls, and download tracking.
+- Informal sharing lacks moderation, reporting, visibility controls, and download tracking.
 
----
-
-## 3. Objectives
-
+### Objectives
 1. Provide a centralized, searchable, and filterable Academic Resource Library scoped by department, semester, subject, category, and visibility.
-2. Enable students to upload, preview (PDF), download, bookmark, edit, and manage their own study materials safely.
-3. Build structured student profiles showcasing academic metadata, programming languages, technical skills, interests, and projects.
+2. Enable students to upload, preview (PDF), download, bookmark, edit, and manage their own study materials securely with a 10 MB limit.
+3. Build structured student profiles showcasing academic metadata, programming languages, technical skills, interests, and portfolio projects.
 4. Offer transparent skill- and interest-based peer discovery, suggested matches, and mutual connection requests.
-5. Enforce secure server-side authentication, authorization, and role-based moderation for Administrators and a protected Super Admin.
+5. Enforce server-side authentication, role-based access control, rate limiting, and moderation for Administrators and a protected Super Admin.
 
 ---
 
-## 4. Main Features
+## 2. Implemented Features
 
-- **Authentication & Session Security:** Student registration with USN format validation, login via email or USN, HTTP-only cookie JWT sessions, and browser back-forward cache (`pageshow`) protection on protected pages.
-- **Student Profiles:** Editable personal/academic profile, skills, interests, and CRUD management for student projects.
-- **Academic Resource Library:** Live search, multi-filter discovery (department, semester, subject, category, date range, sort), PDF inline preview, tracked file downloads, and personal bookmarks.
-- **My Uploads:** Manage personal uploads, edit metadata, and delete owned resources.
-- **Peer Connect & Notifications:** Searchable student directory, backend-computed peer suggestions, incoming/outgoing connection requests (send, accept, reject, remove), and unread notification tracking.
-- **Admin & Super Admin Console:** Overview statistics, student account block/unblock, resource moderation (approve/reject), category CRUD, report resolution, and Super Admin-only administrator promotion/demotion.
+- **Authentication & Session Security:** Student registration with USN format validation (`^[0-9]{2}[A-Z]{2}[0-9]{2}[A-Z]{3}[0-9]{3}$`), login via Email or USN, `bcrypt` password hashing, JWT tokens in HTTP-only cookies, login/registration rate limiting (`express-rate-limit`), and browser back-forward cache (`pageshow`) checks on protected pages.
+- **Student Profiles:** Editable personal/academic profile (`college`, `department`, `semester`, `academicYear`, `about`, `learningGoals`), skills (`language` and `technical`), interests, and CRUD management for student projects.
+- **Student Dashboard:** Live KPIs (resources, uploads, bookmarks, connections), recent resources, skill-matched peer recommendations, incoming connection requests, and notifications.
+- **Academic Resource Library:** Live search (`q`), multi-filter discovery (department, semester, subject, category, date range, sorting), inline PDF preview (`415` handled for non-PDFs), tracked downloads, and visibility enforcement (`Public`, `Department Only`, `Private`, `Removed`).
+- **Cloud Resource Uploads (Supabase Storage):** Direct browser-to-Supabase signed uploads up to **10 MB** (`PDF`, `DOC`, `DOCX`, `PPT`, `PPTX`), server-side metadata/size/MIME verification, short-lived (`60s`) signed preview/download URLs, and transactional deletion.
+- **My Uploads & Bookmarks:** Manage personal uploads (edit metadata, delete) and save/remove bookmarked resources.
+- **Peer Connect & Notifications:** Searchable student directory (department, semester, programming language, skill, interest), backend match suggestions, send/accept/reject/remove connections, and unread notification tracking.
+- **Admin & Super Admin Console:** Overview statistics, student block/unblock, resource moderation (approve/reject), category CRUD, report resolution, and Super Admin-only admin promotion/demotion.
 
 ---
 
-## 5. User Roles
+## 3. User Roles
 
 | Role | Access & Capabilities |
 | --- | --- |
-| **Guest** | View landing page (`index.html`), public platform statistics, About page (`about.html`), and public resources in read-only browse mode. Cannot view student profiles, download/preview protected resources, upload, bookmark, or connect with peers. |
+| **Guest** | View landing page (`index.html`), live public statistics, About page (`about.html`), and public resources in read-only mode. Cannot view student profiles, preview/download protected resources, upload, bookmark, or connect with peers. |
 | **Student** | Full access to Student Dashboard, Resource Library, Upload Resource, My Uploads, Bookmarks, Peer Connect, Notifications, and own Profile management. |
-| **Administrator** | Access Admin Console (`admin.html`) to view dashboard metrics, block/unblock student accounts, approve/reject pending resources, manage categories, and resolve/dismiss reports. |
-| **Super Admin** | Designated project-owner administrator (`is_super_admin = true`) with all Admin capabilities plus exclusive permission to promote students to Admin or demote existing Admins. |
+| **Administrator** | Access Admin Console (`admin.html`) to view dashboard metrics, block/unblock students, approve/reject pending resources, manage categories, and resolve/dismiss reports. |
+| **Super Admin** | Designated project-owner administrator (`is_super_admin = true`) with all Admin permissions plus exclusive access to promote students to Admin or demote ordinary Admins. |
 
 ---
 
-## 6. Technology Stack
+## 4. Technology Stack
 
 - **Frontend:** HTML5, CSS3, Vanilla JavaScript, Font Awesome 6, Google Fonts (`Plus Jakarta Sans`, `Inter`, `JetBrains Mono`)
 - **Backend:** Node.js, Express.js, TypeScript
-- **Database:** MySQL (`mysql2/promise`)
-- **Security & Auth:** `bcrypt` password hashing, `jsonwebtoken` (JWT) stored in HTTP-only cookies, `cookie-parser`, `helmet`, `cors`
-- **File Uploads:** `multer` with local disk storage (`Backend/uploads/resources/`)
+- **Database:** TiDB Cloud (MySQL-compatible, via `mysql2/promise` with TLS `ssl: { rejectUnauthorized: true }`)
+- **File Storage:** Supabase Storage (`@supabase/supabase-js`, private bucket `peer-connect-resources`)
+- **Security & Auth:** `bcrypt`, `jsonwebtoken` (JWT in HTTP-only `pp_token` cookies), `cookie-parser`, `helmet`, `cors`, `express-rate-limit`
+- **Local Upload Fallback:** `multer` (local disk storage during local development)
+- **Deployment:** Vercel (separate Frontend and Backend projects connected via Same-Origin API Proxy)
 
 ---
 
-## 7. System Architecture & Request Flow
+## 5. System Architecture & Request Flow
 
-1. **Static Frontend (`Frontend/`):** Multi-page HTML/CSS/JS application served on `http://localhost:5500` during development.
-2. **API Client (`Frontend/js/storage.js`):** Sends asynchronous `fetch()` requests with `credentials: 'include'` to `http://localhost:5000/api/v1`.
-3. **Express API (`Backend/src/app.ts`):** Validates CORS origins, parses JSON and cookies, enforces Helmet security headers, routes requests to `/api/v1/*` handlers, and handles Multer/application errors centrally.
-4. **Auth & Role Middleware (`Backend/src/middleware/auth.middleware.ts`):** Verifies the HTTP-only JWT cookie (`requireAuth`, `optionalAuth`, `requireRole('admin')`, `requireSuperAdmin`) and checks `users.is_active` in MySQL.
-5. **MySQL Database (`Database/schema.sql`):** Stores all relational records via parameterized `mysql2/promise` queries.
+1. **Same-Origin API Proxy (Production):**
+   - Browser loads the frontend from `https://peerconnect-pi.vercel.app/` and sends API requests to relative `/api/v1/...` paths (`Frontend/js/storage.js`).
+   - `Frontend/vercel.json` rewrites `/api/(.*)` to `https://peer-connect-api.vercel.app/api/$1`, so `pp_token` remains a first-party `HttpOnly; SameSite=Lax; Secure` cookie on the frontend domain.
+   - In local development (`localhost`, `127.0.0.1`, `file:`), `Frontend/js/storage.js` targets `http://localhost:5000/api/v1` (or `http://127.0.0.1:5000/api/v1`).
+2. **Serverless Express Backend (`Backend/api/index.ts` & `Backend/vercel.json`):**
+   - `Backend/vercel.json` routes `/(.*)` to `/api`, invoking `Backend/api/index.ts` which exports the Express `app` from `Backend/src/app.ts` (keeping `Backend/src/server.ts` for local `npm run dev` / `npm start`).
+   - `Backend/src/app.ts` configures `trust proxy`, `helmet`, `cors` (`CLIENT_ORIGIN`), JSON/cookie parsing, and production-only strict `Origin`/`Referer` validation on `POST`/`PUT`/`PATCH`/`DELETE` requests.
+3. **Database Layer (`Backend/src/config/db.ts` & `Database/schema.sql`):**
+   - Connects to TiDB Cloud via `mysql2/promise` connection pool (`connectionLimit: 5`, `enableKeepAlive: true`, conditional TLS via `DB_SSL=true`) using parameterized SQL queries.
+4. **Direct Cloud Storage Flow (`Backend/src/services/supabaseStorage.ts`):**
+   - `POST /api/v1/resources/upload-url` validates metadata and returns a single-use signed upload URL.
+   - The browser uploads the file (up to 10 MB) directly to the private Supabase bucket via `PUT`, bypassing Vercel's 4.5 MB serverless payload limit.
+   - `POST /api/v1/resources/confirm` verifies object existence, size, and MIME type in Supabase before inserting the record into TiDB.
+   - `GET /api/v1/resources/:id/preview` and `/download` issue 60-second signed URLs after verifying permissions.
 
 ---
 
-## 8. Project Directory Structure
+## 6. Project Directory Structure
 
 ```text
 Peer_Connect/
 ├── Database/
-│   └── schema.sql                  # Normalized MySQL schema (14 tables)
+│   └── schema.sql                       # Normalized MySQL/TiDB schema (14 tables)
 ├── Backend/
-│   ├── .env.example                # Environment variable template
-│   ├── .gitignore                  # Backend ignore rules
-│   ├── package.json                # Dependencies and npm scripts
+│   ├── .env.example                     # Environment variable template
+│   ├── .gitignore                       # Backend ignore rules
+│   ├── package.json                     # Dependencies and npm scripts
 │   ├── package-lock.json
-│   ├── tsconfig.json               # TypeScript configuration
+│   ├── tsconfig.json                    # TypeScript configuration
+│   ├── vercel.json                      # Vercel serverless routing (/(.*) -> /api)
+│   ├── api/
+│   │   └── index.ts                     # Vercel serverless entrypoint exporting app
 │   └── src/
-│       ├── app.ts                  # Express app, middleware, route mounting
-│       ├── server.ts               # HTTP server bootstrap
+│       ├── app.ts                       # Express app, CORS, Helmet, Origin check, routes
+│       ├── server.ts                    # Local HTTP server (app.listen)
 │       ├── config/
-│       │   └── db.ts               # MySQL connection pool
+│       │   └── db.ts                    # MySQL/TiDB connection pool (with DB_SSL)
 │       ├── database/
-│       │   ├── initSchema.ts       # Executes Database/schema.sql
-│       │   ├── initCategories.ts   # Seeds default resource categories
-│       │   ├── initAdmin.ts        # Initializes protected Super Admin
-│       │   └── migrateSuperAdmin.ts# Idempotent Super Admin migration
+│       │   ├── initSchema.ts            # Executes Database/schema.sql
+│       │   ├── initCategories.ts        # Seeds 6 default resource categories
+│       │   ├── initAdmin.ts             # Initializes protected Super Admin
+│       │   └── migrateSuperAdmin.ts     # Idempotent Super Admin migration
 │       ├── middleware/
-│       │   ├── auth.middleware.ts  # JWT & role verification
-│       │   └── upload.middleware.ts# Multer disk storage & file validation
+│       │   ├── auth.middleware.ts       # JWT, role, and Super Admin middleware
+│       │   ├── rateLimit.middleware.ts  # Login & registration rate limiters
+│       │   └── upload.middleware.ts     # File validation & local Multer config
 │       ├── routes/
 │       │   ├── admin.routes.ts
 │       │   ├── auth.routes.ts
@@ -109,98 +129,80 @@ Peer_Connect/
 │       │   ├── profile.routes.ts
 │       │   ├── resource.routes.ts
 │       │   └── stats.routes.ts
+│       ├── services/
+│       │   └── supabaseStorage.ts       # Server-only Supabase Storage helpers
 │       └── utils/
-│           ├── jwt.ts
-│           └── peerHelper.ts
+│           ├── jwt.ts                   # JWT sign & verify utilities
+│           └── peerHelper.ts            # Public profile hydration helpers
 ├── Frontend/
-│   ├── *.html                      # 12 application pages
-│   ├── assets/icons/logo.svg       # Brand icon
-│   ├── css/                        # 8 modular & responsive stylesheets
-│   └── js/                         # 11 modular frontend scripts
-├── .gitignore                      # Root ignore rules
-└── README.md                       # Project documentation
+│   ├── vercel.json                      # Frontend proxy (/api/(.*) -> backend/api/$1)
+│   ├── *.html                           # 12 application pages
+│   ├── assets/icons/logo.svg            # Brand icon
+│   ├── css/                             # 8 modular & responsive stylesheets
+│   └── js/                              # 11 modular frontend scripts
+├── .gitignore                           # Root ignore rules
+└── README.md                            # Project documentation
 ```
 
 ---
 
-## 9. Database Overview
+## 7. Database Overview (14 Tables)
 
-The MySQL schema in `Database/schema.sql` defines **14 normalized tables**:
+Defined in [Database/schema.sql](Database/schema.sql):
 
 | Table | Purpose |
 | --- | --- |
-| `users` | Core accounts (`id`, `full_name`, `usn`, `email`, `password_hash`, `role`, `is_super_admin`, `is_active`) |
-| `student_profiles` | Extended academic details (`college`, `department`, `semester`, `academic_year`, `about`, `learning_goals`) |
+| `users` | Core accounts (`id`, `full_name`, `email`, `password_hash`, `role`, `is_super_admin`, `is_active`) |
+| `student_profiles` | Academic details (`usn`, `college`, `department`, `semester`, `academic_year`, `learning_goals`, `about`, `avatar_path`) |
 | `skills` | Master catalog of programming languages and technical skills |
-| `student_skills` | Many-to-many mapping between students and skills (`category`: `language` / `technical`) |
+| `student_skills` | Many-to-many mapping between students and skills (`language` / `technical`) |
 | `interests` | Master catalog of academic/technical interests |
 | `student_interests` | Many-to-many mapping between students and interests |
 | `student_projects` | Student portfolio projects (`title`, `description`, `tech_stack`, `project_url`) |
 | `categories` | Resource categories (`name`, `icon`, `description`, `is_active`) |
-| `resources` | Uploaded study materials, metadata, `visibility`, `status`, `download_count`, and `file_path` |
+| `resources` | Resource metadata, `visibility`, `status`, `downloads`, and `file_path` |
 | `bookmarks` | Saved resources per student |
-| `connections` | Peer connection requests and accepted relationships (`Pending`, `Accepted`, `Rejected`) |
+| `connections` | Peer connection requests and accepted connections (`pending`, `accepted`) |
 | `reports` | Resource moderation reports (`Pending`, `Resolved`, `Dismissed`) |
 | `notifications` | In-app notifications for connection and moderation events |
-| `activities` | Activity log entries |
+| `activities` | Student activity log entries |
 
 ---
 
-## 10. Backend API Modules (`/api/v1`)
+## 8. Backend API Modules (`/api/v1`)
 
 | Prefix | Route File | Purpose |
 | --- | --- | --- |
-| `/api/v1/health` | `health.routes.ts` | Server health and MySQL connectivity verification |
-| `/api/v1/auth` | `auth.routes.ts` | Register, login (email/USN), logout, current user (`/me`) |
+| `/api/v1/health` | `health.routes.ts` | Server health (`GET /health`) and database check (`GET /health/db`) |
+| `/api/v1/auth` | `auth.routes.ts` | Student registration, login (Email/USN), logout, current user (`/me`) |
 | `/api/v1/profiles` | `profile.routes.ts` | Own/public profile fetch, profile update, skills, interests, projects |
-| `/api/v1/resources` | `resource.routes.ts` | Search/filter, upload (`POST`), my uploads (`/mine`), details, preview, download, update, delete |
+| `/api/v1/resources` | `resource.routes.ts` | Signed upload URL (`/upload-url`), upload confirm (`/confirm`), local upload (`POST /`), search/filter, `/mine`, details, preview, download, update, delete |
 | `/api/v1/bookmarks` | `bookmark.routes.ts` | List, add, and remove bookmarks |
-| `/api/v1/peers` | `peer.routes.ts` | Discover peers with filters and skill/interest suggestions |
+| `/api/v1/peers` | `peer.routes.ts` | Peer discovery with filters and skill/interest match suggestions |
 | `/api/v1/connections` | `connection.routes.ts` | Send, list, accept, reject, and remove peer connections |
 | `/api/v1/notifications` | `notification.routes.ts` | Fetch notifications and mark as read |
 | `/api/v1/categories` | `category.routes.ts` | Public active categories listing |
 | `/api/v1/admin` | `admin.routes.ts` | Admin dashboard stats, student block/unblock, resource moderation, categories, reports, Super Admin management |
-| `/api/v1/stats` | `stats.routes.ts` | Public aggregate landing page counts |
+| `/api/v1/stats` | `stats.routes.ts` | Public aggregate counts for the landing page |
 
 ---
 
-## 11. Frontend Pages
+## 9. Local Setup Instructions
 
-| Page | File | Purpose |
-| --- | --- | --- |
-| Landing Page | `Frontend/index.html` | Public overview, live platform stats, categories, and workflow |
-| About Page | `Frontend/about.html` | Problem statement, objectives, and architecture overview |
-| Login | `Frontend/login.html` | Student login via Email or USN |
-| Sign Up | `Frontend/signup.html` | Student registration with USN validation and skill selection |
-| Dashboard | `Frontend/dashboard.html` | Authenticated student workspace overview, KPIs, and quick actions |
-| Academic Resources | `Frontend/resources.html` | Browse, search, filter, preview, download, and bookmark resources |
-| Upload Resource | `Frontend/upload-resource.html` | Multipart resource upload with metadata and visibility controls |
-| My Uploads | `Frontend/my-uploads.html` | View, edit metadata, and delete own uploaded resources |
-| My Bookmarks | `Frontend/bookmarks.html` | Manage saved academic resources |
-| Peer Connect | `Frontend/peer-connect.html` | Discover peers, view match suggestions, and manage connections |
-| Student Profile | `Frontend/profile.html` | View/edit own profile or inspect another student's public profile |
-| Admin Console | `Frontend/admin.html` | Admin login gate, moderation console, and Super Admin management |
-
----
-
-## 12. Prerequisites
-
+### Prerequisites
 - **Node.js** (v18+ recommended) and **npm**
-- **MySQL** (8.0+ / 9.x) with an empty database named `peer_portal`
+- **MySQL** (8.0+ / 9.x) or a **TiDB Cloud** cluster with database `peer_portal`
+- A **Supabase** project with a private storage bucket (`peer-connect-resources`)
 - **Git**
 
----
-
-## 13. Local Setup Instructions
-
-### 1. Clone and configure environment variables
+### 1. Configure Backend Environment Variables
 
 ```bash
 cd Backend
 cp .env.example .env
 ```
 
-Edit `Backend/.env` and set your local MySQL credentials, a strong `JWT_SECRET`, and the initial administrator credentials:
+Edit `Backend/.env` with your own local or cloud credentials (never commit `.env`):
 
 ```env
 PORT=5000
@@ -208,21 +210,30 @@ NODE_ENV=development
 DB_HOST=127.0.0.1
 DB_PORT=3306
 DB_USER=root
-DB_PASSWORD=your_mysql_password
+DB_PASSWORD=your_database_password
 DB_NAME=peer_portal
+# Set DB_SSL=true for cloud MySQL providers requiring TLS (e.g., TiDB Cloud)
+DB_SSL=false
 CLIENT_ORIGIN=http://localhost:5500
 
+# Authentication (JWT)
 JWT_SECRET=replace-with-a-long-random-secret
 JWT_EXPIRES_IN=7d
 
+# Protected Main Administrator Account (used by npm run admin:init)
 ADMIN_NAME=Peer Portal Admin
 ADMIN_EMAIL=admin@peerportal.edu
 ADMIN_PASSWORD=your_strong_admin_password
+
+# Supabase Storage (private bucket for uploaded resources)
+SUPABASE_URL=https://your-project-ref.supabase.co
+SUPABASE_SECRET_KEY=your-supabase-secret-key
+SUPABASE_BUCKET=peer-connect-resources
 ```
 
-### 2. Install backend dependencies & initialize the database
+### 2. Install Dependencies & Initialize the Database
 
-Make sure MySQL is running and the `peer_portal` database exists (`CREATE DATABASE IF NOT EXISTS peer_portal;`), then run from `Backend/`:
+From `Backend/`:
 
 ```bash
 npm install
@@ -234,7 +245,7 @@ npm run db:migrate-super-admin
 
 ### 3. Run the Backend
 
-Development mode (auto-reload with `tsx`):
+Development mode (`tsx watch`):
 
 ```bash
 cd Backend
@@ -251,74 +262,67 @@ npm start
 
 ### 4. Run the Frontend
 
-Serve the `Frontend/` folder on `http://localhost:5500` (for example using VS Code Live Server or Python):
+Serve `Frontend/` locally (for example on `http://localhost:5500` using VS Code Live Server or Python):
 
 ```bash
 cd Frontend
 python -m http.server 5500
 ```
 
-Then open `http://localhost:5500` in your browser.
+Open `http://localhost:5500` in your browser.
 
 ---
 
-## 14. File Upload Rules
+## 10. File Upload Rules & Security Measures
 
-- **Maximum file size:** **10 MB** (enforced both on the frontend and by Multer on the backend).
-- **Supported formats:** `PDF`, `DOC`, `DOCX`, `PPT`, `PPTX`.
-- **Local storage:** Files are stored in `Backend/uploads/resources/` with randomized filenames; internal server paths are never exposed in API responses.
-- **Preview vs. Download:** PDFs support inline preview (`GET /api/v1/resources/:id/preview`); non-PDF formats return HTTP `415` on preview and are downloaded via `GET /api/v1/resources/:id/download`.
-
----
-
-## 15. Authentication & Security Measures
-
-- Passwords are hashed with **bcrypt**; plaintext passwords are never stored or returned.
-- Sessions use **JWT** tokens stored in **HTTP-only cookies** (`credentials: 'include'`).
-- All SQL queries use **parameterized `mysql2` placeholders** to prevent SQL injection.
-- **Role enforcement:** Public registration always creates `student` accounts. Admin endpoints require `requireAuth` + `requireRole('admin')`; admin promotion/demotion requires `requireSuperAdmin`.
-- **Ownership & visibility checks:** Resource updates, deletions, previews, and downloads verify ownership and visibility (`Public`, `Department Only`, `Private`) on the backend.
+- **Upload Limits & Formats:** Maximum **10 MB** per file; supported formats are `PDF`, `DOC`, `DOCX`, `PPT`, and `PPTX`.
+- **Private Storage:** Supabase bucket `peer-connect-resources` remains private; files are accessed only via server-issued, time-limited signed URLs after `requireAuth` and `checkResourceAccess` checks pass.
+- **Authentication & Rate Limiting:** Passwords are hashed with `bcrypt`; JWTs are stored in `HttpOnly; SameSite=Lax` cookies (`Secure=true` in production); `POST /api/v1/auth/login` (10 failed attempts / 15 min) and `POST /api/v1/auth/register` (10 attempts / hour) are rate-limited.
+- **SQL & Input Safety:** All database queries use parameterized `mysql2/promise` placeholders; resource ownership, user active status (`is_active`), and admin/Super Admin privileges are enforced on the server.
 
 ---
 
-## 16. Testing & Verification
-
-Run from the repository root / `Backend/`:
+## 11. Verification Commands
 
 ```bash
-# Backend TypeScript check & production build
+# Backend TypeScript typecheck & production build
 cd Backend
 npm run typecheck
 npm run build
 
-# Verify server & MySQL health (while backend is running)
+# Verify backend & database health
 curl http://localhost:5000/api/v1/health/db
 ```
 
-For frontend syntax verification (PowerShell):
-
 ```powershell
+# Frontend JavaScript syntax check (PowerShell)
 Get-ChildItem -Path "Frontend\js\*.js" | ForEach-Object { node --check $_.FullName }
 ```
 
 ---
 
-## 17. Deployment Considerations
+## 12. Screenshots
 
-- **Persistent File Storage:** Local disk storage (`Backend/uploads/resources/`) is suitable for local development and single-server VMs. Cloud/container platforms with ephemeral filesystems (e.g., Render, Heroku, Cloud Run) require persistent volumes or object storage (such as S3 or GCS) for uploaded files.
-- **Frontend & Backend Separation:** If deploying frontend and backend on different origins, configure `CLIENT_ORIGIN` in the backend environment, update `API_INTEGRATION_CONFIG.baseUrl` in `Frontend/js/storage.js` to point to the production HTTPS API URL, and set `NODE_ENV=production` so secure cookie attributes apply properly.
-- **Secrets:** Never commit `Backend/.env` or `Backend/uploads/` to version control.
+*(Add screenshots of the Landing Page, Student Dashboard, Resource Library, Peer Connect, and Admin Console here.)*
 
 ---
 
-## 18. Current Limitations & Future Improvements
+## 13. Current Limitations & Future Improvements
 
 ### Current Limitations
-- Profile avatar images selected during signup are not persisted on the backend.
+- Profile avatar images selected during signup are previewed locally in the browser and are not persisted on the backend (initials are displayed).
 - Password reset / forgot-password email delivery is not implemented (no SMTP integration).
-- Real-time peer chat/messaging is not included; peer collaboration is limited to profile discovery and connection requests.
+- Real-time peer chat/messaging is not included; peer collaboration uses profile discovery and connection requests.
+- Student-submitted resource reporting UI (`POST /api/v1/reports`) is not implemented; admins manage existing reports via `/api/v1/admin/reports`.
 
 ### Future Improvements
-- Cloud object storage integration (S3 / Google Cloud Storage) for uploaded study materials.
+- Real-time study group messaging and resource comments/ratings.
 - Email verification and token-based password recovery.
-- Real-time study group messaging and resource commenting/ratings.
+- Server-side profile avatar storage in Supabase Storage.
+- Student-facing resource reporting workflow and resource pagination.
+
+---
+
+## 14. Contributors
+
+- **Project Owner / Developer:** [Kolli Sai Siddu](https://github.com/kollisaisiddu21-dev) — Full-stack design, Backend API, TiDB Cloud & Supabase Storage integration, and Vercel deployment.
