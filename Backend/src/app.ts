@@ -55,6 +55,54 @@ app.use(
 app.use(express.json());
 app.use(cookieParser());
 
+// Production-only strict Origin validation for state-changing requests (CSRF defense)
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+function extractRequestOrigin(req: Request): string | null {
+  const rawOrigin = req.headers.origin;
+  if (typeof rawOrigin === 'string' && rawOrigin.trim()) {
+    try {
+      return new URL(rawOrigin.trim()).origin;
+    } catch {
+      return null;
+    }
+  }
+
+  const rawReferer = req.headers.referer;
+  if (typeof rawReferer === 'string' && rawReferer.trim()) {
+    try {
+      return new URL(rawReferer.trim()).origin;
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (process.env.NODE_ENV !== 'production') {
+    next();
+    return;
+  }
+
+  if (req.method === 'OPTIONS' || !STATE_CHANGING_METHODS.has(req.method)) {
+    next();
+    return;
+  }
+
+  const requestOrigin = extractRequestOrigin(req);
+  if (!requestOrigin || !allowedOrigins.has(requestOrigin)) {
+    res.status(403).json({
+      ok: false,
+      message: 'Forbidden: invalid or untrusted request origin.',
+    });
+    return;
+  }
+
+  next();
+});
+
 // Register API routes
 app.use('/api/v1', healthRoutes);
 app.use('/api/v1/auth', authRoutes);
@@ -84,6 +132,11 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 
   if (err instanceof InvalidFileTypeError) {
     res.status(400).json({ ok: false, message: err.message });
+    return;
+  }
+
+  if (err instanceof Error && err.message === 'Not allowed by CORS') {
+    res.status(403).json({ ok: false, message: 'Forbidden: origin not allowed by CORS.' });
     return;
   }
 

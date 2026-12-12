@@ -14,7 +14,7 @@ export const ALLOWED_RESOURCE_EXTENSIONS = new Set([
   'pptx',
 ]);
 
-const ALLOWED_MIME_TYPES = new Set([
+export const ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
   'application/msword',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -22,9 +22,6 @@ const ALLOWED_MIME_TYPES = new Set([
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   'application/octet-stream', // fallback used by some HTTP clients when extension is valid
 ]);
-
-// Ensure the local upload directory exists
-fs.mkdirSync(RESOURCE_UPLOAD_DIR, { recursive: true });
 
 export function getFileExtension(filename: string): string {
   const ext = path.extname(filename || '').replace('.', '').toLowerCase();

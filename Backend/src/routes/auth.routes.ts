@@ -1,4 +1,4 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, CookieOptions } from 'express';
 import bcrypt from 'bcrypt';
 import { ResultSetHeader, RowDataPacket } from 'mysql2';
 import pool from '../config/db.js';
@@ -11,6 +11,16 @@ const USN_REGEX = /^[0-9]{2}[A-Z]{2}[0-9]{2}[A-Z]{3}[0-9]{3}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BCRYPT_ROUNDS = 10;
 const AUTH_COOKIE_NAME = 'pp_token';
+
+function getAuthCookieOptions(): CookieOptions {
+  const isProduction = process.env.NODE_ENV === 'production';
+  return {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isProduction,
+    path: '/',
+  };
+}
 
 interface UserProfileRow extends RowDataPacket {
   id: number;
@@ -316,9 +326,7 @@ router.post('/login', async (req: Request, res: Response) => {
     );
 
     res.cookie(AUTH_COOKIE_NAME, token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
+      ...getAuthCookieOptions(),
       ...(rememberMe ? { maxAge: 7 * 24 * 60 * 60 * 1000 } : {}),
     });
 
@@ -341,11 +349,7 @@ router.post('/login', async (req: Request, res: Response) => {
  * Clears the authentication cookie.
  */
 router.post('/logout', (_req: Request, res: Response) => {
-  res.clearCookie(AUTH_COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-  });
+  res.clearCookie(AUTH_COOKIE_NAME, getAuthCookieOptions());
   res.status(200).json({ ok: true, message: 'Logged out successfully.' });
 });
 

@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { Router, Response } from 'express';
 import { ResultSetHeader, RowDataPacket } from 'mysql2';
 import pool from '../config/db.js';
@@ -10,14 +11,37 @@ import {
   requireRole,
 } from '../middleware/auth.middleware.js';
 import {
+  ALLOWED_MIME_TYPES,
+  ALLOWED_RESOURCE_EXTENSIONS,
   getFileExtension,
+  MAX_RESOURCE_FILE_BYTES,
   RESOURCE_UPLOAD_DIR,
   uploadResourceFile,
 } from '../middleware/upload.middleware.js';
+import {
+  createSignedReadUrl,
+  createSignedUploadUrl,
+  deleteStorageObject,
+  getObjectMetadata,
+} from '../services/supabaseStorage.js';
 
 const router = Router();
 
 const VALID_VISIBILITIES = new Set(['Public', 'Department Only', 'Private']);
+
+const EXTENSION_MIME_MAP: Record<string, Set<string>> = {
+  pdf: new Set(['application/pdf', 'application/octet-stream']),
+  doc: new Set(['application/msword', 'application/octet-stream']),
+  docx: new Set([
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/octet-stream',
+  ]),
+  ppt: new Set(['application/vnd.ms-powerpoint', 'application/octet-stream']),
+  pptx: new Set([
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'application/octet-stream',
+  ]),
+};
 
 interface ResourceRow extends RowDataPacket {
   id: number;
@@ -192,6 +216,379 @@ const RESOURCE_BASE_SELECT = `
   JOIN users u ON u.id = r.uploaded_by
   LEFT JOIN student_profiles sp ON sp.user_id = u.id
 `;
+
+const RESOURCE_OBJECT_PATH_REGEX =
+  /^resources\/\d+\/res_[a-zA-Z0-9_]+\.(pdf|doc|docx|ppt|pptx)$/;
+
+function isSupabaseObjectPath(filePath: string | undefined): boolean {
+  return Boolean(filePath && filePath.startsWith('resources/'));
+}
+
+function normalizeMimeType(raw: string | null | undefined): string {
+  return String(raw || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+}
+
+async function validateResourceMetadata(
+  body: Record<string, unknown>
+): Promise<
+  | {
+      ok: true;
+      data: {
+        title: string;
+        description: string;
+        department: string;
+        semester: number;
+        subject: string;
+        categoryRow: CategoryRow;
+        visibility: string;
+        keywords: string[];
+      };
+    }
+  | { ok: false; status: number; message: string }
+> {
+  const title = String(body.title ?? '').trim();
+  const description = String(body.description ?? '').trim();
+  const department = String(body.department ?? '').trim().toUpperCase();
+  const semester = Number(body.semester);
+  const subject = String(body.subject ?? '').trim();
+  const categoryInput = String(body.category ?? '').trim();
+  const categoryIdInput = body.categoryId ? Number(body.categoryId) : null;
+  const visibility = String(body.visibility ?? 'Public').trim();
+  const keywords = parseKeywords(body.keywords);
+
+  if (title.length < 4 || title.length > 200) {
+    return {
+      ok: false,
+      status: 400,
+      message: 'Title must be between 4 and 200 characters.',
+    };
+  }
+  if (description.length < 10) {
+    return {
+      ok: false,
+      status: 400,
+      message: 'Description must be at least 10 characters.',
+    };
+  }
+  if (!department || !subject || !Number.isInteger(semester) || semester < 1 || semester > 8) {
+    return {
+      ok: false,
+      status: 400,
+      message: 'Department, subject, and semester (1-8) are required.',
+    };
+  }
+  if (!VALID_VISIBILITIES.has(visibility)) {
+    return {
+      ok: false,
+      status: 400,
+      message: "Visibility must be 'Public', 'Department Only', or 'Private'.",
+    };
+  }
+  if (!categoryIdInput && !categoryInput) {
+    return {
+      ok: false,
+      status: 400,
+      message: 'Resource category is required.',
+    };
+  }
+
+  let categoryRow: CategoryRow | undefined;
+  if (categoryIdInput && Number.isInteger(categoryIdInput) && categoryIdInput > 0) {
+    const [rows] = await pool.query<CategoryRow[]>(
+      'SELECT id, name FROM categories WHERE id = ? AND is_active = TRUE LIMIT 1',
+      [categoryIdInput]
+    );
+    categoryRow = rows[0];
+  } else {
+    const [rows] = await pool.query<CategoryRow[]>(
+      'SELECT id, name FROM categories WHERE LOWER(name) = LOWER(?) AND is_active = TRUE LIMIT 1',
+      [categoryInput]
+    );
+    categoryRow = rows[0];
+  }
+
+  if (!categoryRow) {
+    return {
+      ok: false,
+      status: 400,
+      message: 'Selected category was not found or is inactive.',
+    };
+  }
+
+  return {
+    ok: true,
+    data: {
+      title,
+      description,
+      department,
+      semester,
+      subject,
+      categoryRow,
+      visibility,
+      keywords,
+    },
+  };
+}
+
+/* ============================================================================
+   0. REQUEST SIGNED UPLOAD URL (POST /api/v1/resources/upload-url)
+   ============================================================================ */
+router.post(
+  '/upload-url',
+  requireAuth,
+  requireRole('student'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.user) {
+      res.status(401).json({ ok: false, message: 'Authentication required.' });
+      return;
+    }
+
+    const rawFileName = String(req.body?.fileName ?? '').trim();
+    const safeBaseName = path.basename(rawFileName);
+    const fileSize = Number(req.body?.fileSize);
+    const mimeType = String(req.body?.mimeType ?? '').trim().toLowerCase();
+
+    if (
+      !safeBaseName ||
+      rawFileName.includes('..') ||
+      rawFileName.includes('/') ||
+      rawFileName.includes('\\')
+    ) {
+      res.status(400).json({ ok: false, message: 'Valid original fileName is required.' });
+      return;
+    }
+
+    const ext = getFileExtension(safeBaseName);
+    if (!ALLOWED_RESOURCE_EXTENSIONS.has(ext)) {
+      res.status(400).json({
+        ok: false,
+        message: `Unsupported file format (.${ext || 'unknown'}). Allowed: PDF, DOC, DOCX, PPT, PPTX.`,
+      });
+      return;
+    }
+
+    const allowedForExt = EXTENSION_MIME_MAP[ext];
+    if (!mimeType || !ALLOWED_MIME_TYPES.has(mimeType) || !allowedForExt?.has(mimeType)) {
+      res.status(400).json({
+        ok: false,
+        message: 'Unsupported file MIME type for the selected file extension.',
+      });
+      return;
+    }
+
+    if (!Number.isFinite(fileSize) || fileSize <= 0) {
+      res.status(400).json({
+        ok: false,
+        message: 'fileSize must be greater than 0 bytes.',
+      });
+      return;
+    }
+    if (fileSize > MAX_RESOURCE_FILE_BYTES) {
+      res.status(413).json({
+        ok: false,
+        message: 'File exceeds the maximum 10 MB upload limit.',
+      });
+      return;
+    }
+
+    try {
+      const metaCheck = await validateResourceMetadata((req.body || {}) as Record<string, unknown>);
+      if (!metaCheck.ok) {
+        res.status(metaCheck.status).json({ ok: false, message: metaCheck.message });
+        return;
+      }
+
+      const uniqueId = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+      const objectPath = `resources/${req.user.id}/res_${uniqueId}.${ext}`;
+      const signed = await createSignedUploadUrl(objectPath);
+
+      res.status(200).json({
+        ok: true,
+        upload: {
+          signedUrl: signed.signedUrl,
+          token: signed.token,
+          objectPath: signed.path,
+          fileType: ext.toUpperCase(),
+          maxFileBytes: MAX_RESOURCE_FILE_BYTES,
+        },
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to authorize upload.';
+      res.status(500).json({ ok: false, message });
+    }
+  }
+);
+
+/* ============================================================================
+   0B. CONFIRM SUPABASE UPLOAD (POST /api/v1/resources/confirm)
+   ============================================================================ */
+router.post(
+  '/confirm',
+  requireAuth,
+  requireRole('student'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.user) {
+      res.status(401).json({ ok: false, message: 'Authentication required.' });
+      return;
+    }
+
+    const objectPath = String(req.body?.objectPath ?? '').trim().replace(/^\/+/, '');
+    const rawFileName = String(req.body?.fileName ?? '').trim();
+    const safeBaseName = path.basename(rawFileName);
+    const expectedPrefix = `resources/${req.user.id}/`;
+
+    if (
+      !objectPath ||
+      objectPath.includes('..') ||
+      objectPath.includes('\\') ||
+      !objectPath.startsWith(expectedPrefix) ||
+      !RESOURCE_OBJECT_PATH_REGEX.test(objectPath)
+    ) {
+      res.status(400).json({
+        ok: false,
+        message: 'Invalid or unauthorized storage object path.',
+      });
+      return;
+    }
+
+    if (
+      !safeBaseName ||
+      rawFileName.includes('..') ||
+      rawFileName.includes('/') ||
+      rawFileName.includes('\\')
+    ) {
+      res.status(400).json({ ok: false, message: 'Valid original fileName is required.' });
+      return;
+    }
+
+    const ext = getFileExtension(safeBaseName);
+    const objectExt = getFileExtension(objectPath);
+    if (!ALLOWED_RESOURCE_EXTENSIONS.has(ext) || ext !== objectExt) {
+      res.status(400).json({
+        ok: false,
+        message: 'File extension does not match allowed resource formats.',
+      });
+      return;
+    }
+
+    try {
+      // Prevent duplicate confirmation for the same objectPath
+      const [existingRows] = await pool.query<RowDataPacket[]>(
+        'SELECT id FROM resources WHERE file_path = ? LIMIT 1',
+        [objectPath]
+      );
+      if (existingRows.length > 0) {
+        res.status(409).json({
+          ok: false,
+          message: 'This uploaded resource has already been confirmed.',
+        });
+        return;
+      }
+
+      // Verify the object actually exists in the private Supabase bucket
+      const objectMeta = await getObjectMetadata(objectPath);
+      if (!objectMeta.exists) {
+        res.status(400).json({
+          ok: false,
+          message: 'Uploaded file was not found in storage. Please upload the file first.',
+        });
+        return;
+      }
+
+      if (objectMeta.size === null || objectMeta.size <= 0) {
+        await deleteStorageObject(objectPath).catch(() => {});
+        res.status(400).json({
+          ok: false,
+          message: 'Uploaded file is empty or invalid.',
+        });
+        return;
+      }
+
+      if (objectMeta.size > MAX_RESOURCE_FILE_BYTES) {
+        await deleteStorageObject(objectPath).catch(() => {});
+        res.status(413).json({
+          ok: false,
+          message: 'Uploaded file exceeds the maximum 10 MB upload limit.',
+        });
+        return;
+      }
+
+      const storedMime = normalizeMimeType(objectMeta.contentType);
+      const allowedForExt = EXTENSION_MIME_MAP[ext];
+      if (storedMime && (!ALLOWED_MIME_TYPES.has(storedMime) || !allowedForExt?.has(storedMime))) {
+        await deleteStorageObject(objectPath).catch(() => {});
+        res.status(400).json({
+          ok: false,
+          message: 'Uploaded file content type is not allowed for this extension.',
+        });
+        return;
+      }
+
+      // Revalidate metadata and active category
+      const metaCheck = await validateResourceMetadata((req.body || {}) as Record<string, unknown>);
+      if (!metaCheck.ok) {
+        res.status(metaCheck.status).json({ ok: false, message: metaCheck.message });
+        return;
+      }
+
+      const { title, description, department, semester, subject, categoryRow, visibility, keywords } =
+        metaCheck.data;
+
+      let insertId: number;
+      try {
+        const [insertResult] = await pool.query<ResultSetHeader>(
+          `INSERT INTO resources
+           (title, description, department, semester, subject, category_id,
+            file_type, file_name, file_path, file_size, keywords, visibility, status, uploaded_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Published', ?)`,
+          [
+            title,
+            description,
+            department,
+            semester,
+            subject,
+            categoryRow.id,
+            ext.toUpperCase(),
+            safeBaseName,
+            objectPath,
+            objectMeta.size,
+            JSON.stringify(keywords),
+            visibility,
+            req.user.id,
+          ]
+        );
+        insertId = insertResult.insertId;
+      } catch (dbErr) {
+        // Avoid orphaned Supabase object if database insertion fails
+        await deleteStorageObject(objectPath).catch(() => {});
+        throw dbErr;
+      }
+
+      await pool.query(
+        `INSERT INTO activities (user_id, text, icon)
+         VALUES (?, ?, 'fa-cloud-arrow-up')`,
+        [req.user.id, `Uploaded "${title}" (${categoryRow.name})`]
+      );
+
+      const [rows] = await pool.query<ResourceRow[]>(
+        `${RESOURCE_BASE_SELECT} WHERE r.id = ? LIMIT 1`,
+        [insertId]
+      );
+
+      res.status(201).json({
+        ok: true,
+        message: 'Academic resource uploaded and published.',
+        resource: formatResourceResponse(rows[0]),
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to confirm resource upload.';
+      res.status(500).json({ ok: false, message });
+    }
+  }
+);
 
 /* ============================================================================
    1. UPLOAD RESOURCE (POST /api/v1/resources)
@@ -706,6 +1103,17 @@ router.get(
         return;
       }
 
+      if (isSupabaseObjectPath(row.file_path)) {
+        const signedUrl = await createSignedReadUrl(row.file_path, { expiresInSeconds: 60 });
+        res.status(200).json({
+          ok: true,
+          mode: 'signed-url',
+          url: signedUrl,
+          fileName: row.file_name,
+        });
+        return;
+      }
+
       const resolvedPath = path.resolve(process.cwd(), row.file_path);
       if (!resolvedPath.startsWith(RESOURCE_UPLOAD_DIR + path.sep)) {
         res.status(404).json({ ok: false, message: 'Stored resource file is unavailable.' });
@@ -756,6 +1164,23 @@ router.get(
       const access = await checkResourceAccess(row, req.user);
       if (!access.allowed) {
         res.status(access.statusCode || 403).json({ ok: false, message: access.message });
+        return;
+      }
+
+      if (isSupabaseObjectPath(row.file_path)) {
+        const signedUrl = await createSignedReadUrl(row.file_path, {
+          expiresInSeconds: 60,
+          downloadFileName: row.file_name,
+        });
+        await pool.query('UPDATE resources SET downloads = downloads + 1 WHERE id = ?', [
+          resourceId,
+        ]);
+        res.status(200).json({
+          ok: true,
+          mode: 'signed-url',
+          url: signedUrl,
+          fileName: row.file_name,
+        });
         return;
       }
 
@@ -826,6 +1251,40 @@ router.delete(
           ok: false,
           message: 'Forbidden: you can only delete resources you uploaded.',
         });
+        return;
+      }
+
+      if (isSupabaseObjectPath(row.file_path)) {
+        const conn = await pool.getConnection();
+        try {
+          await conn.beginTransaction();
+          await conn.query('DELETE FROM resources WHERE id = ? AND uploaded_by = ?', [
+            resourceId,
+            req.user.id,
+          ]);
+          await conn.query(
+            `INSERT INTO activities (user_id, text, icon)
+             VALUES (?, ?, 'fa-trash')`,
+            [req.user.id, `Deleted resource "${row.title}"`]
+          );
+          await conn.commit();
+        } catch (err) {
+          await conn.rollback().catch(() => {});
+          throw err;
+        } finally {
+          conn.release();
+        }
+
+        try {
+          await deleteStorageObject(row.file_path);
+        } catch (storageErr) {
+          const reason = storageErr instanceof Error ? storageErr.message : 'Unknown error';
+          console.warn(
+            `[Resource Delete] DB record ${resourceId} deleted, but Supabase cleanup failed for ${row.file_path}: ${reason}`
+          );
+        }
+
+        res.status(200).json({ ok: true, message: 'Resource deleted successfully.' });
         return;
       }
 

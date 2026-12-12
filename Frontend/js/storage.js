@@ -22,13 +22,21 @@
    * Always store USN as VARCHAR/string (never numeric) to preserve leading
    * zeros and alphabetic college/branch identifiers (e.g., '01FE25BCS402').
    */
-  const API_HOST =
-    global.location && global.location.hostname === '127.0.0.1'
-      ? 'http://127.0.0.1:5000'
-      : 'http://localhost:5000';
+  // Use localhost backend in local development and relative /api/v1 proxy in production
+  const isLocalHost =
+    !global.location ||
+    global.location.hostname === 'localhost' ||
+    global.location.hostname === '127.0.0.1' ||
+    global.location.protocol === 'file:';
+
+  const API_BASE_URL = isLocalHost
+    ? global.location && global.location.hostname === '127.0.0.1'
+      ? 'http://127.0.0.1:5000/api/v1'
+      : 'http://localhost:5000/api/v1'
+    : '/api/v1';
 
   const API_INTEGRATION_CONFIG = {
-    baseUrl: `${API_HOST}/api/v1`,
+    baseUrl: API_BASE_URL,
     mysqlSchemaNotes: {
       studentsUsnColumn: 'usn VARCHAR(20) NOT NULL UNIQUE'
     },
@@ -406,6 +414,43 @@
     });
   }
 
+  async function requestUploadUrl(payload) {
+    return apiRequest('/resources/upload-url', {
+      method: 'POST',
+      body: payload
+    });
+  }
+
+  async function uploadFileToSignedUrl(signedUrl, file) {
+    let response;
+    try {
+      response = await fetch(signedUrl, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': file.type || 'application/octet-stream'
+        },
+        body: file
+      });
+    } catch (networkErr) {
+      const err = new Error('Network error while uploading file to cloud storage.');
+      err.isNetworkError = true;
+      err.cause = networkErr;
+      throw err;
+    }
+
+    if (!response.ok) {
+      throw new Error(`Cloud storage upload failed with status ${response.status}.`);
+    }
+    return true;
+  }
+
+  async function confirmResourceUpload(payload) {
+    return apiRequest('/resources/confirm', {
+      method: 'POST',
+      body: payload
+    });
+  }
+
   async function fetchResourceBlob(endpoint) {
     const url = `${API_INTEGRATION_CONFIG.baseUrl}${endpoint}`;
     let response;
@@ -434,6 +479,23 @@
       const err = new Error(msg);
       err.status = response.status;
       throw err;
+    }
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('application/json')) {
+      const data = await response.json();
+      if (!data || !data.url) {
+        throw new Error('Signed file URL was not returned by the server.');
+      }
+      const signedResponse = await fetch(data.url, { method: 'GET', mode: 'cors' });
+      if (!signedResponse.ok) {
+        throw new Error(`Failed to fetch file from storage (status ${signedResponse.status}).`);
+      }
+      return {
+        blob: await signedResponse.blob(),
+        contentDisposition: data.fileName ? `attachment; filename="${data.fileName}"` : '',
+        contentType: signedResponse.headers.get('content-type') || ''
+      };
     }
 
     return {
@@ -721,6 +783,9 @@
     fetchResources,
     fetchResourceById,
     uploadResource,
+    requestUploadUrl,
+    uploadFileToSignedUrl,
+    confirmResourceUpload,
     fetchResourcePreviewBlob,
     fetchResourceDownloadBlob,
     fetchMyUploads,

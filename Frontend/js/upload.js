@@ -163,21 +163,37 @@
       isSubmitting = true;
       const originalBtnHtml = submitBtn.innerHTML;
       submitBtn.disabled = true;
-      submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Uploading...';
+      submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Authorizing...';
 
-      const formData = new FormData();
-      formData.append('title', title);
-      formData.append('description', description);
-      formData.append('department', department);
-      formData.append('semester', semester);
-      formData.append('subject', subject);
-      formData.append('categoryId', categoryId);
-      formData.append('visibility', visibility);
-      if (keywordsRaw) formData.append('keywords', keywordsRaw);
-      formData.append('file', selectedFile);
+      const metadataPayload = {
+        fileName: selectedFile.name,
+        fileSize: selectedFile.size,
+        mimeType: selectedFile.type || 'application/octet-stream',
+        title,
+        description,
+        department,
+        semester: Number(semester),
+        subject,
+        categoryId: Number(categoryId),
+        visibility,
+        keywords: keywordsRaw
+      };
 
       try {
-        await S.uploadResource(formData);
+        const authRes = await S.requestUploadUrl(metadataPayload);
+        if (!authRes || !authRes.upload || !authRes.upload.signedUrl || !authRes.upload.objectPath) {
+          throw new Error('Failed to obtain signed upload URL.');
+        }
+
+        submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Uploading...';
+        await S.uploadFileToSignedUrl(authRes.upload.signedUrl, selectedFile);
+
+        submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving...';
+        await S.confirmResourceUpload({
+          ...metadataPayload,
+          objectPath: authRes.upload.objectPath
+        });
+
         UI.showToast('Academic resource uploaded and published!', 'success');
         setTimeout(() => {
           window.location.href = 'resources.html';
