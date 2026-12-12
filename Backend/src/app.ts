@@ -18,6 +18,9 @@ import { InvalidFileTypeError } from './middleware/upload.middleware.js';
 
 const app = express();
 
+// Trust a single reverse proxy hop (e.g. Vercel) in production; ignore arbitrary X-Forwarded-For locally
+app.set('trust proxy', process.env.VERCEL || process.env.NODE_ENV === 'production' ? 1 : false);
+
 // Security headers (allow cross-origin resource loading in local dev)
 app.use(
   helmet({

@@ -207,7 +207,11 @@ router.post(
     }
 
     const connection = await pool.getConnection();
+    let inTx = false;
     try {
+      await connection.beginTransaction();
+      inTx = true;
+
       const [targetRows] = await connection.query<RowDataPacket[]>(
         `SELECT u.id, u.full_name
          FROM users u
@@ -218,6 +222,8 @@ router.post(
       );
       const target = targetRows[0];
       if (!target) {
+        await connection.rollback();
+        inTx = false;
         res.status(404).json({ ok: false, message: 'Target student not found.' });
         return;
       }
@@ -233,6 +239,8 @@ router.post(
 
       const existing = existingRows[0];
       if (existing) {
+        await connection.rollback();
+        inTx = false;
         if (existing.status === 'accepted') {
           res.status(409).json({
             ok: false,
@@ -256,8 +264,6 @@ router.post(
         return;
       }
 
-      await connection.beginTransaction();
-
       const [insertRes] = await connection.query<ResultSetHeader>(
         `INSERT INTO connections (from_user_id, to_user_id, status)
          VALUES (?, ?, 'pending')`,
@@ -277,6 +283,7 @@ router.post(
       );
 
       await connection.commit();
+      inTx = false;
 
       res.status(201).json({
         ok: true,
@@ -288,8 +295,18 @@ router.post(
           status: 'pending',
         },
       });
-    } catch {
-      await connection.rollback();
+    } catch (err: unknown) {
+      if (inTx) {
+        await connection.rollback().catch(() => {});
+      }
+      const code = (err as { code?: string })?.code;
+      if (code === 'ER_DUP_ENTRY') {
+        res.status(409).json({
+          ok: false,
+          message: 'A pending connection request already exists.',
+        });
+        return;
+      }
       res.status(500).json({ ok: false, message: 'Failed to send connection request.' });
     } finally {
       connection.release();
@@ -317,26 +334,38 @@ router.put(
     }
 
     const connection = await pool.getConnection();
+    let inTx = false;
     try {
-      const [rows] = await connection.query<ConnectionRow[]>(
-        'SELECT id, from_user_id, to_user_id, status FROM connections WHERE id = ? LIMIT 1',
-        [connectionId]
+      await connection.beginTransaction();
+      inTx = true;
+
+      // Conditional atomic transition: only the request that flips pending -> accepted
+      // may insert notifications and activity records.
+      const [updateRes] = await connection.query<ResultSetHeader>(
+        "UPDATE connections SET status = 'accepted' WHERE id = ? AND to_user_id = ? AND status = 'pending'",
+        [connectionId, req.user.id]
       );
-      const record = rows[0];
-      if (!record) {
-        res.status(404).json({ ok: false, message: 'Connection request not found.' });
-        return;
-      }
 
-      if (record.to_user_id !== req.user.id) {
-        res.status(403).json({
-          ok: false,
-          message: 'Forbidden: only the recipient can accept this request.',
-        });
-        return;
-      }
+      if (updateRes.affectedRows === 0) {
+        const [rows] = await connection.query<ConnectionRow[]>(
+          'SELECT id, from_user_id, to_user_id, status FROM connections WHERE id = ? LIMIT 1',
+          [connectionId]
+        );
+        await connection.rollback();
+        inTx = false;
 
-      if (record.status !== 'pending') {
+        const record = rows[0];
+        if (!record) {
+          res.status(404).json({ ok: false, message: 'Connection request not found.' });
+          return;
+        }
+        if (record.to_user_id !== req.user.id) {
+          res.status(403).json({
+            ok: false,
+            message: 'Forbidden: only the recipient can accept this request.',
+          });
+          return;
+        }
         res.status(409).json({
           ok: false,
           message: 'This connection request has already been accepted.',
@@ -344,18 +373,17 @@ router.put(
         return;
       }
 
+      const [connRows] = await connection.query<ConnectionRow[]>(
+        'SELECT id, from_user_id, to_user_id, status FROM connections WHERE id = ? LIMIT 1',
+        [connectionId]
+      );
+      const record = connRows[0];
+
       const [senderRows] = await connection.query<RowDataPacket[]>(
         'SELECT full_name FROM users WHERE id = ? LIMIT 1',
         [record.from_user_id]
       );
       const senderName = senderRows[0]?.full_name || 'a peer';
-
-      await connection.beginTransaction();
-
-      await connection.query(
-        "UPDATE connections SET status = 'accepted' WHERE id = ? AND status = 'pending'",
-        [connectionId]
-      );
 
       await connection.query(
         `INSERT INTO notifications (user_id, text, type, link)
@@ -379,13 +407,16 @@ router.put(
       );
 
       await connection.commit();
+      inTx = false;
 
       res.status(200).json({
         ok: true,
         message: 'Connection request accepted.',
       });
     } catch {
-      await connection.rollback();
+      if (inTx) {
+        await connection.rollback().catch(() => {});
+      }
       res.status(500).json({ ok: false, message: 'Failed to accept connection request.' });
     } finally {
       connection.release();
@@ -413,18 +444,26 @@ router.put(
     }
 
     const connection = await pool.getConnection();
+    let inTx = false;
     try {
+      await connection.beginTransaction();
+      inTx = true;
+
       const [rows] = await connection.query<ConnectionRow[]>(
-        'SELECT id, from_user_id, to_user_id, status FROM connections WHERE id = ? LIMIT 1',
+        'SELECT id, from_user_id, to_user_id, status FROM connections WHERE id = ? LIMIT 1 FOR UPDATE',
         [connectionId]
       );
       const record = rows[0];
       if (!record) {
+        await connection.rollback();
+        inTx = false;
         res.status(404).json({ ok: false, message: 'Connection request not found.' });
         return;
       }
 
       if (record.to_user_id !== req.user.id) {
+        await connection.rollback();
+        inTx = false;
         res.status(403).json({
           ok: false,
           message: 'Forbidden: only the recipient can reject this request.',
@@ -433,6 +472,8 @@ router.put(
       }
 
       if (record.status !== 'pending') {
+        await connection.rollback();
+        inTx = false;
         res.status(409).json({
           ok: false,
           message: 'Only pending connection requests can be rejected.',
@@ -440,12 +481,20 @@ router.put(
         return;
       }
 
-      await connection.beginTransaction();
-
-      await connection.query(
-        "DELETE FROM connections WHERE id = ? AND status = 'pending'",
-        [connectionId]
+      const [deleteRes] = await connection.query<ResultSetHeader>(
+        "DELETE FROM connections WHERE id = ? AND to_user_id = ? AND status = 'pending'",
+        [connectionId, req.user.id]
       );
+
+      if (deleteRes.affectedRows === 0) {
+        await connection.rollback();
+        inTx = false;
+        res.status(409).json({
+          ok: false,
+          message: 'This connection request has already been processed.',
+        });
+        return;
+      }
 
       await connection.query(
         `INSERT INTO notifications (user_id, text, type, link)
@@ -457,13 +506,16 @@ router.put(
       );
 
       await connection.commit();
+      inTx = false;
 
       res.status(200).json({
         ok: true,
         message: 'Connection request rejected.',
       });
     } catch {
-      await connection.rollback();
+      if (inTx) {
+        await connection.rollback().catch(() => {});
+      }
       res.status(500).json({ ok: false, message: 'Failed to reject connection request.' });
     } finally {
       connection.release();

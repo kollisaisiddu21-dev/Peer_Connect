@@ -122,6 +122,12 @@ router.get('/dashboard', async (_req: AuthenticatedRequest, res: Response) => {
     const [[pendingReportsCount]] = await pool.query<CountRow[]>(
       "SELECT COUNT(*) AS total FROM reports WHERE status = 'Pending'"
     );
+    const [[pendingModerationCount]] = await pool.query<CountRow[]>(
+      `SELECT COUNT(DISTINCT r.id) AS total
+       FROM resources r
+       LEFT JOIN reports rep ON rep.resource_id = r.id AND rep.status = 'Pending'
+       WHERE r.status = 'Removed' OR rep.id IS NOT NULL`
+    );
 
     const [deptRows] = await pool.query<DeptCountRow[]>(
       `SELECT sp.department, COUNT(*) AS count
@@ -167,7 +173,7 @@ router.get('/dashboard', async (_req: AuthenticatedRequest, res: Response) => {
         totalResources: resourcesCount.total,
         publishedResources: publishedCount.total,
         removedResources: removedCount.total,
-        pendingModerationResources: pendingReportsCount.total,
+        pendingModerationResources: pendingModerationCount.total,
         totalConnections: connectionsCount.total,
         pendingConnectionRequests: pendingConnCount.total,
         totalReports: reportsCount.total,

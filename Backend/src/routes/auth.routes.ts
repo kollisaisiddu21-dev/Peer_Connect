@@ -4,6 +4,10 @@ import { ResultSetHeader, RowDataPacket } from 'mysql2';
 import pool from '../config/db.js';
 import { signAuthToken } from '../utils/jwt.js';
 import { AuthenticatedRequest, requireAuth } from '../middleware/auth.middleware.js';
+import {
+  loginRateLimiter,
+  registerRateLimiter,
+} from '../middleware/rateLimit.middleware.js';
 
 const router = Router();
 
@@ -141,7 +145,7 @@ async function buildSafeUserResponse(userId: number) {
  * POST /api/v1/auth/register
  * Registers a new student account. Always assigns role = 'student'.
  */
-router.post('/register', async (req: Request, res: Response) => {
+router.post('/register', registerRateLimiter, async (req: Request, res: Response) => {
   const fullName = String(req.body.fullName ?? '').trim();
   const usn = String(req.body.usn ?? '').trim().toUpperCase();
   const email = String(req.body.email ?? '').trim().toLowerCase();
@@ -287,7 +291,7 @@ router.post('/register', async (req: Request, res: Response) => {
  * POST /api/v1/auth/login
  * Authenticates a student (by Email or USN) or admin (by Email).
  */
-router.post('/login', async (req: Request, res: Response) => {
+router.post('/login', loginRateLimiter, async (req: Request, res: Response) => {
   const identifier = String(req.body.identifier ?? '').trim();
   const password = String(req.body.password ?? '');
   const rememberMe = req.body.rememberMe !== false;

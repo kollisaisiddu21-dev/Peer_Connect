@@ -194,11 +194,7 @@
     renderChipSelector('interest-chips', INTEREST_AREAS);
 
     // Configurable USN Hint
-    const usnConfig = S.getData(S.STORAGE_KEYS.USN_CONFIG, {
-      pattern: '^[0-9][A-Za-z]{2}[0-9]{2}[A-Za-z]{2,3}[0-9]{3}$',
-      example: '1RV22CS014',
-      label: 'Standard USN format (e.g., 1RV22CS014)'
-    });
+    const usnConfig = S.getData(S.STORAGE_KEYS.USN_CONFIG, S.DEFAULT_USN_CONFIG);
     const usnHint = document.getElementById('usn-format-hint');
     if (usnHint) usnHint.textContent = usnConfig.label;
 
@@ -287,9 +283,8 @@
 
       if (fullName.length < 3) setErr('err-fullname', 'Please enter your full name (min 3 characters).');
 
-      const usnRegex = new RegExp(usnConfig.pattern);
-      if (!usn || !usnRegex.test(usn)) {
-        setErr('err-usn', `Invalid USN format. Example: ${usnConfig.example}`);
+      if (!usn || !S.isValidUSN(usn)) {
+        setErr('err-usn', 'Invalid USN format. Example: 01FE25BCS022');
       }
 
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
