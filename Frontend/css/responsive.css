@@ -62,7 +62,16 @@
   }
 
   .auth-brand-panel {
+    position: static;
+    height: auto;
+    max-height: none;
+    overflow: visible;
     padding: 30px 24px;
+    gap: 22px;
+  }
+
+  .auth-panel-copy h1 {
+    font-size: 1.75rem;
   }
 
   .auth-form-panel {
@@ -148,11 +157,44 @@
   .profile-main-info {
     padding-top: 8px;
   }
+
+  .avatar-upload-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .modal-backdrop {
+    padding: 12px;
+  }
+
+  .modal-header,
+  .modal-body,
+  .modal-footer {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
 }
 
 @media (max-width: 520px) {
   .container {
     padding: 0 16px;
+  }
+
+  .auth-brand-panel {
+    padding: 24px 18px;
+  }
+
+  .auth-form-panel {
+    padding: 20px 14px;
+  }
+
+  .topbar {
+    padding: 0 12px;
+    gap: 10px;
+  }
+
+  .user-menu-name {
+    display: none;
   }
 
   .kpi-grid,

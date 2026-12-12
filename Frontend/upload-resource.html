@@ -48,7 +48,7 @@
                 <div class="error-text" id="err-up-desc"></div>
               </div>
 
-              <div class="form-grid-2" style="display:grid; grid-template-columns:repeat(2,1fr); gap:14px;">
+              <div class="form-grid-2">
                 <div class="form-group">
                   <label for="up-department" class="form-label">Department <span class="required">*</span></label>
                   <select id="up-department" class="form-select" required>
@@ -80,7 +80,7 @@
                 </div>
               </div>
 
-              <div class="form-grid-2" style="display:grid; grid-template-columns:repeat(2,1fr); gap:14px;">
+              <div class="form-grid-2">
                 <div class="form-group">
                   <label for="up-subject" class="form-label">Subject <span class="required">*</span></label>
                   <input type="text" id="up-subject" class="form-control" placeholder="e.g., Operating Systems" required>
@@ -94,7 +94,7 @@
                 </div>
               </div>
 
-              <div class="form-grid-2" style="display:grid; grid-template-columns:repeat(2,1fr); gap:14px;">
+              <div class="form-grid-2">
                 <div class="form-group">
                   <label for="up-keywords" class="form-label">Keywords (Comma separated)</label>
                   <input type="text" id="up-keywords" class="form-control" placeholder="e.g., deadlock, semaphore, unit3">
@@ -117,7 +117,7 @@
                   <div class="dropzone-icon"><i class="fa-solid fa-cloud-arrow-up"></i></div>
                   <h3 style="font-size:1.05rem; margin-bottom:4px;">Drag &amp; drop your academic file here</h3>
                   <p style="font-size:0.86rem; color:var(--text-secondary); margin-bottom:14px;">
-                    Supported formats: PDF, DOC, DOCX, PPT, PPTX (Max 15 MB)
+                    Supported formats: PDF, DOC, DOCX, PPT, PPTX (Max 10 MB)
                   </p>
                   <input type="file" id="up-file-input" class="hidden" accept=".pdf,.doc,.docx,.ppt,.pptx">
                   <button type="button" class="btn btn-outline btn-sm" id="browse-file-btn">
@@ -152,10 +152,10 @@
             <div class="panel-card">
               <h2 class="panel-title" style="margin-bottom:14px;"><i class="fa-solid fa-circle-check"></i> Upload Guidelines</h2>
               <ul style="display:flex; flex-direction:column; gap:12px; font-size:0.88rem; color:var(--text-secondary);">
-                <li><strong style="color:var(--secondary-black);">Supported Formats:</strong> PDF, DOC, DOCX, PPT, PPTX up to 15 MB.</li>
-                <li><strong style="color:var(--secondary-black);">Real Local Storage:</strong> Uploaded file bytes are stored persistently in browser <span class="mono">IndexedDB</span>, while metadata syncs via <span class="mono">localStorage</span>.</li>
+                <li><strong style="color:var(--secondary-black);">Supported Formats:</strong> PDF, DOC, DOCX, PPT, PPTX up to 10 MB.</li>
+                <li><strong style="color:var(--secondary-black);">Server Storage:</strong> Uploaded files are stored securely on the server via <span class="mono">Multer</span>, while resource metadata is saved in <span class="mono">MySQL</span>.</li>
                 <li><strong style="color:var(--secondary-black);">Clear Titles:</strong> Include unit numbers or exam years so peers find materials fast.</li>
-                <li><strong style="color:var(--secondary-black);">Future Backend Ready:</strong> Prepared for <span class="mono">multipart/form-data</span> upload to Node.js + Express.</li>
+                <li><strong style="color:var(--secondary-black);">Multipart Upload:</strong> Files are validated on both client and server using <span class="mono">multipart/form-data</span>.</li>
               </ul>
             </div>
           </aside>

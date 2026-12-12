@@ -48,7 +48,7 @@
 
       <div class="auth-panel-footer">
         <i class="fa-solid fa-shield-halved" style="color:var(--primary-red); margin-right:6px;"></i>
-        Demo Mode: Client-side <span class="mono">localStorage</span> authentication for college project demonstration (isolated from future Node.js/Express/MySQL auth).
+        Secured by Peer Portal server-side authentication with <span class="mono">bcrypt</span> and HTTP-only session cookies.
       </div>
     </aside>
 
@@ -65,7 +65,7 @@
             <label for="login-identifier" class="form-label">Email or USN <span class="required">*</span></label>
             <div class="input-with-icon">
               <i class="fa-solid fa-user"></i>
-              <input type="text" id="login-identifier" class="form-control" placeholder="e.g., aarav@peerportal.edu or 01FE25BCS402" autocomplete="username" required>
+              <input type="text" id="login-identifier" class="form-control" placeholder="e.g., student@college.edu or 01FE25BCS001" autocomplete="username" required>
             </div>
             <div class="error-text" id="login-identifier-error"></div>
           </div>
@@ -97,25 +97,8 @@
           </button>
         </form>
 
-        <!-- Demo Student Quick Fill -->
-        <div class="demo-creds-box">
-          <div class="demo-creds-header">
-            <span><i class="fa-solid fa-flask text-red"></i> Demo Student Account</span>
-            <button type="button" class="btn btn-outline btn-sm" id="fill-demo-student-btn">Fill Credentials</button>
-          </div>
-          <div style="color:var(--text-secondary);">
-            Email / USN: <strong class="mono">aarav@peerportal.edu</strong> / <strong class="mono">01FE25BCS402</strong><br>
-            Password: <strong class="mono">Student@123</strong>
-          </div>
-        </div>
-
         <div class="auth-footer-note">
           New to Peer Portal? <a href="signup.html" class="link-red">Create Account</a>
-        </div>
-
-        <div class="security-note">
-          <i class="fa-solid fa-circle-info" style="margin-top:2px;"></i>
-          <span>Authentication here uses local browser storage for demonstration and is separate from production server authentication.</span>
         </div>
       </div>
     </main>
@@ -137,7 +120,7 @@
           </p>
           <div class="form-group">
             <label for="reset-identifier" class="form-label">Email or USN</label>
-            <input type="text" id="reset-identifier" class="form-control" placeholder="e.g., 01FE25BCS402" required>
+            <input type="text" id="reset-identifier" class="form-control" placeholder="e.g., 01FE25BCS001" required>
           </div>
           <div class="form-group" style="margin-bottom:0;">
             <label for="reset-new-password" class="form-label">New Password</label>

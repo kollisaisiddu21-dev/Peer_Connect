@@ -10,8 +10,8 @@
   const S = window.PeerPortalStorage;
   const UI = window.PeerPortalUI;
 
-  document.addEventListener('DOMContentLoaded', () => {
-    const user = UI.initAppShell('my-uploads');
+  document.addEventListener('DOMContentLoaded', async () => {
+    const user = await UI.initAppShell('my-uploads');
     if (!user) return;
 
     const container = document.getElementById('my-uploads-container');
@@ -19,16 +19,46 @@
     const editForm = document.getElementById('edit-upload-form');
     const editTypeSelect = document.getElementById('edit-res-type');
 
-    const categories = S.getActiveCategories();
-    editTypeSelect.innerHTML = categories
-      .map((c) => `<option value="${S.escapeHTML(c.name)}">${S.escapeHTML(c.name)}</option>`)
-      .join('');
+    let cachedUploads = [];
 
-    function renderUploads() {
-      const uploads = S.getAllResources().filter((r) => r.uploadedById === user.id);
-      countLabel.textContent = `${uploads.length} uploaded resource${uploads.length === 1 ? '' : 's'}`;
+    try {
+      const categories = await S.fetchCategories();
+      editTypeSelect.innerHTML = categories
+        .map((c) => `<option value="${S.escapeHTML(c.name)}">${S.escapeHTML(c.name)}</option>`)
+        .join('');
+    } catch (err) {
+      UI.showToast((err && err.message) || 'Failed to load resource categories.', 'error');
+    }
 
-      if (uploads.length === 0) {
+    async function renderUploads() {
+      container.innerHTML = `
+        <div class="empty-state" style="border:none; border-radius:0;">
+          <div class="empty-state-icon"><i class="fa-solid fa-spinner fa-spin"></i></div>
+          <h3>Loading Your Uploads...</h3>
+          <p>Fetching your shared academic resources from the server.</p>
+        </div>
+      `;
+
+      try {
+        cachedUploads = await S.fetchMyUploads();
+      } catch (err) {
+        countLabel.textContent = '0 uploaded resources';
+        container.innerHTML = `
+          <div class="empty-state" style="border:none; border-radius:0;">
+            <div class="empty-state-icon"><i class="fa-solid fa-circle-exclamation"></i></div>
+            <h3>Unable to Load Uploads</h3>
+            <p>${S.escapeHTML((err && err.message) || 'Please try again.')}</p>
+            <button type="button" class="btn btn-primary btn-sm" id="retry-uploads-btn">Retry</button>
+          </div>
+        `;
+        const retryBtn = document.getElementById('retry-uploads-btn');
+        if (retryBtn) retryBtn.addEventListener('click', renderUploads);
+        return;
+      }
+
+      countLabel.textContent = `${cachedUploads.length} uploaded resource${cachedUploads.length === 1 ? '' : 's'}`;
+
+      if (cachedUploads.length === 0) {
         container.innerHTML = `
           <div class="empty-state" style="border:none; border-radius:0;">
             <div class="empty-state-icon"><i class="fa-solid fa-cloud-arrow-up"></i></div>
@@ -55,7 +85,7 @@
             </tr>
           </thead>
           <tbody>
-            ${uploads
+            ${cachedUploads
               .map(
                 (res) => `
               <tr>
@@ -72,7 +102,11 @@
                     ${S.escapeHTML(res.visibility)}
                   </span>
                 </td>
-                <td><span class="badge badge-success">${S.escapeHTML(res.status || 'Published')}</span></td>
+                <td>
+                  <span class="badge ${res.status === 'Removed' ? 'badge-warning' : 'badge-success'}">
+                    ${S.escapeHTML(res.status || 'Published')}
+                  </span>
+                </td>
                 <td>
                   <div class="table-actions">
                     <button type="button" class="btn btn-outline btn-sm" data-view-upload="${res.id}" title="View">
@@ -104,7 +138,9 @@
 
       const editBtn = e.target.closest('[data-edit-upload]');
       if (editBtn) {
-        const res = S.getAllResources().find((r) => r.id === editBtn.dataset.editUpload);
+        const res = cachedUploads.find(
+          (r) => String(r.id) === String(editBtn.dataset.editUpload)
+        );
         if (!res) return;
         document.getElementById('edit-res-id').value = res.id;
         document.getElementById('edit-res-title').value = res.title;
@@ -120,62 +156,65 @@
       const delBtn = e.target.closest('[data-delete-upload]');
       if (delBtn) {
         const resId = delBtn.dataset.deleteUpload;
-        const target = S.getAllResources().find((r) => r.id === resId);
+        const target = cachedUploads.find((r) => String(r.id) === String(resId));
         UI.confirmDialog({
           title: 'Delete Uploaded Resource',
           message: `Are you sure you want to permanently delete "${target ? target.title : 'this resource'}"? This cannot be undone.`,
           confirmLabel: 'Delete Resource',
           confirmClass: 'btn-danger',
           onConfirm: async () => {
-            S.updateData(
-              S.STORAGE_KEYS.RESOURCES,
-              (list) => (list || []).filter((r) => r.id !== resId),
-              []
-            );
-            if (target && target.hasStoredBlob) {
-              try {
-                await S.FileVault.deleteFileBlob(resId);
-              } catch (err) {
-                console.warn('Could not delete file blob:', err);
-              }
+            try {
+              await S.deleteResource(resId);
+              UI.showToast('Resource deleted.', 'success');
+              await renderUploads();
+            } catch (err) {
+              UI.showToast((err && err.message) || 'Failed to delete resource.', 'error');
             }
-            S.logActivity(user.id, `Deleted resource "${target ? target.title : resId}"`, 'fa-trash');
-            UI.showToast('Resource deleted.', 'success');
-            renderUploads();
           }
         });
       }
     });
 
-    editForm.addEventListener('submit', (e) => {
+    editForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const id = document.getElementById('edit-res-id').value;
       const title = document.getElementById('edit-res-title').value.trim();
       const description = document.getElementById('edit-res-desc').value.trim();
       const subject = document.getElementById('edit-res-subject').value.trim();
-      const semester = document.getElementById('edit-res-semester').value;
+      const semester = Number(document.getElementById('edit-res-semester').value);
       const category = document.getElementById('edit-res-type').value;
       const visibility = document.getElementById('edit-res-visibility').value;
 
-      if (!title || !description || !subject) {
-        UI.showToast('Title, subject, and description are required.', 'warning');
+      if (title.length < 4 || description.length < 10 || !subject) {
+        UI.showToast(
+          'Title (min 4 chars), description (min 10 chars), and subject are required.',
+          'warning'
+        );
         return;
       }
 
-      S.updateData(
-        S.STORAGE_KEYS.RESOURCES,
-        (list) =>
-          (list || []).map((r) =>
-            r.id === id ? { ...r, title, description, subject, semester, category, visibility } : r
-          ),
-        []
-      );
+      const submitBtn = editForm.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
 
-      UI.closeModal('edit-upload-modal');
-      UI.showToast('Resource updated successfully.', 'success');
-      renderUploads();
+      try {
+        await S.updateResource(id, {
+          title,
+          description,
+          subject,
+          semester,
+          category,
+          visibility
+        });
+        UI.closeModal('edit-upload-modal');
+        UI.showToast('Resource updated successfully.', 'success');
+        await renderUploads();
+      } catch (err) {
+        UI.showToast((err && err.message) || 'Failed to update resource.', 'error');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
     });
 
-    renderUploads();
+    await renderUploads();
   });
 })();

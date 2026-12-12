@@ -2,8 +2,8 @@
  * ============================================================================
  * PEER PORTAL — UPLOAD RESOURCE CONTROLLER (upload.js)
  * ============================================================================
- * Handles drag-and-drop selection, file type/size validation, IndexedDB binary
- * storage, and localStorage metadata persistence.
+ * Handles drag-and-drop selection, 10 MB / file type validation, and
+ * multipart/form-data upload to POST /api/v1/resources.
  * ============================================================================
  */
 
@@ -14,10 +14,10 @@
   const UI = window.PeerPortalUI;
 
   const ALLOWED_EXTENSIONS = ['pdf', 'doc', 'docx', 'ppt', 'pptx'];
-  const MAX_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
+  const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB (matches backend limit)
 
-  document.addEventListener('DOMContentLoaded', () => {
-    const user = UI.initAppShell('upload');
+  document.addEventListener('DOMContentLoaded', async () => {
+    const user = await UI.initAppShell('upload');
     if (!user) return;
 
     const form = document.getElementById('upload-resource-form');
@@ -32,18 +32,27 @@
     const selMeta = document.getElementById('sel-file-meta');
     const removeFileBtn = document.getElementById('remove-file-btn');
     const errFile = document.getElementById('err-up-file');
+    const submitBtn = document.getElementById('submit-upload-btn');
 
-    // Pre-fill department & semester from student's profile
+    // Pre-fill department & semester from authenticated student's profile
     if (user.department) deptSelect.value = user.department;
-    if (user.semester) semSelect.value = user.semester;
+    if (user.semester) semSelect.value = String(user.semester);
 
-    // Populate active categories
-    const categories = S.getActiveCategories();
-    typeSelect.innerHTML =
-      '<option value="">Select Resource Type</option>' +
-      categories.map((c) => `<option value="${S.escapeHTML(c.name)}">${S.escapeHTML(c.name)}</option>`).join('');
+    // Load active categories from backend GET /api/v1/categories
+    try {
+      const categories = await S.fetchCategories();
+      typeSelect.innerHTML =
+        '<option value="">Select Resource Type</option>' +
+        categories
+          .map((c) => `<option value="${S.escapeHTML(c.id)}">${S.escapeHTML(c.name)}</option>`)
+          .join('');
+    } catch (err) {
+      typeSelect.innerHTML = '<option value="">Unable to load categories</option>';
+      UI.showToast((err && err.message) || 'Failed to load resource categories.', 'error');
+    }
 
     let selectedFile = null;
+    let isSubmitting = false;
 
     function getExtension(filename) {
       const parts = String(filename || '').split('.');
@@ -63,7 +72,7 @@
       }
 
       if (file.size > MAX_FILE_BYTES) {
-        errFile.textContent = `File exceeds 15 MB limit (${S.formatFileSize(file.size)}).`;
+        errFile.textContent = `File exceeds 10 MB limit (${S.formatFileSize(file.size)}).`;
         selectedFile = null;
         selectedCard.classList.add('hidden');
         return;
@@ -118,6 +127,8 @@
 
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (isSubmitting) return;
+
       form.querySelectorAll('.error-text').forEach((el) => (el.textContent = ''));
 
       const title = document.getElementById('up-title').value.trim();
@@ -125,9 +136,9 @@
       const department = deptSelect.value;
       const semester = semSelect.value;
       const subject = document.getElementById('up-subject').value.trim();
-      const category = typeSelect.value;
+      const categoryId = typeSelect.value;
       const visibility = document.getElementById('up-visibility').value;
-      const keywordsRaw = document.getElementById('up-keywords').value;
+      const keywordsRaw = document.getElementById('up-keywords').value.trim();
 
       let valid = true;
       const setErr = (id, msg) => {
@@ -141,7 +152,7 @@
       if (!department) setErr('err-up-dept', 'Please select a department.');
       if (!semester) setErr('err-up-sem', 'Please select a semester.');
       if (!subject) setErr('err-up-subj', 'Please enter the subject name.');
-      if (!category) setErr('err-up-type', 'Please select a resource category.');
+      if (!categoryId) setErr('err-up-type', 'Please select a resource category.');
       if (!selectedFile) setErr('err-up-file', 'Please select a PDF, DOC, DOCX, PPT, or PPTX file to upload.');
 
       if (!valid) {
@@ -149,56 +160,34 @@
         return;
       }
 
-      const submitBtn = document.getElementById('submit-upload-btn');
+      isSubmitting = true;
+      const originalBtnHtml = submitBtn.innerHTML;
       submitBtn.disabled = true;
-      submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Saving File...';
+      submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Uploading...';
 
-      const resourceId = 'res_' + Date.now();
-      const ext = getExtension(selectedFile.name).toUpperCase();
-      let storedInIDB = false;
+      const formData = new FormData();
+      formData.append('title', title);
+      formData.append('description', description);
+      formData.append('department', department);
+      formData.append('semester', semester);
+      formData.append('subject', subject);
+      formData.append('categoryId', categoryId);
+      formData.append('visibility', visibility);
+      if (keywordsRaw) formData.append('keywords', keywordsRaw);
+      formData.append('file', selectedFile);
 
       try {
-        await S.FileVault.saveFileBlob(resourceId, selectedFile);
-        storedInIDB = true;
+        await S.uploadResource(formData);
+        UI.showToast('Academic resource uploaded and published!', 'success');
+        setTimeout(() => {
+          window.location.href = 'resources.html';
+        }, 700);
       } catch (err) {
-        console.error('IndexedDB save failed:', err);
-        UI.showToast('IndexedDB unavailable; saving resource metadata only.', 'warning');
+        UI.showToast((err && err.message) || 'Failed to upload resource.', 'error');
+        isSubmitting = false;
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = originalBtnHtml;
       }
-
-      const keywords = keywordsRaw
-        .split(',')
-        .map((k) => k.trim())
-        .filter(Boolean);
-
-      const newResource = {
-        id: resourceId,
-        title,
-        description,
-        department,
-        semester,
-        subject,
-        category,
-        fileType: ext,
-        fileName: selectedFile.name,
-        fileSize: selectedFile.size,
-        uploadedById: user.id,
-        uploadedByName: user.fullName,
-        uploadDate: new Date().toISOString().slice(0, 10),
-        downloads: 0,
-        visibility,
-        status: 'Published',
-        keywords,
-        hasStoredBlob: storedInIDB,
-        previewSummary: `${description}\n\nFile: ${selectedFile.name} (${S.formatFileSize(selectedFile.size)})`
-      };
-
-      S.updateData(S.STORAGE_KEYS.RESOURCES, (list) => [newResource, ...(list || [])], []);
-      S.logActivity(user.id, `Uploaded "${title}" (${category})`, 'fa-cloud-arrow-up');
-
-      UI.showToast('Academic resource uploaded and published!', 'success');
-      setTimeout(() => {
-        window.location.href = 'my-uploads.html';
-      }, 750);
     });
   });
 })();

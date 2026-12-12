@@ -2,8 +2,8 @@
  * ============================================================================
  * PEER PORTAL — PEER CONNECT MODULE (peers.js)
  * ============================================================================
- * Student discovery, multi-criteria filtering, transparent skill/interest
- * matching percentage, detailed profile view, and connection request workflow.
+ * Connects student discovery, suggestions, connection requests, connection
+ * management, and notifications to the backend REST APIs.
  * ============================================================================
  */
 
@@ -29,35 +29,11 @@
     'Data Structures and Algorithms'
   ];
 
-  document.addEventListener('DOMContentLoaded', () => {
-    const user = UI.initAppShell('peers', { allowGuest: true });
+  document.addEventListener('DOMContentLoaded', async () => {
+    const user = await UI.initAppShell('peers');
+    if (!user) return;
 
-    const guestBanner = document.getElementById('peer-guest-banner');
     const summaryPill = document.getElementById('peer-match-summary-pill');
-
-    if (!user && guestBanner) {
-      guestBanner.innerHTML = `
-        <div class="demo-banner">
-          <div>
-            <i class="fa-solid fa-sparkles text-red"></i>
-            <strong>Personalized Skill Matching:</strong> Sign in with your student profile (or demo account) to calculate live Skills Match % and send connection requests.
-          </div>
-          <a href="login.html?redirect=peer-connect.html" class="btn btn-primary btn-sm">Sign In</a>
-        </div>
-      `;
-    }
-
-    function updateSummaryPill() {
-      if (user && summaryPill) {
-        const connectedCount = S.getAcceptedConnections(user.id).length;
-        summaryPill.innerHTML = `
-          <span class="badge badge-red" style="padding:7px 14px; font-size:0.82rem;">
-            <i class="fa-solid fa-handshake"></i> ${connectedCount} Connected Peer${connectedCount === 1 ? '' : 's'}
-          </span>
-        `;
-      }
-    }
-
     const searchInput = document.getElementById('peer-search-input');
     const deptSelect = document.getElementById('peer-filter-dept');
     const semSelect = document.getElementById('peer-filter-sem');
@@ -71,27 +47,114 @@
     const countEl = document.getElementById('peer-results-count');
 
     let activeQuickSkill = '';
+    let cachedPeers = [];
+    let searchDebounceTimer = null;
+    let activeRequestToken = 0;
 
-    function populateDropdowns() {
-      const students = S.getAllStudents();
-      const langs = new Set();
-      const skills = new Set();
-      const interests = new Set();
+    async function syncNotificationsDropdown() {
+      const listEl = document.getElementById('notif-dropdown-list');
+      const bellBtn = document.getElementById('notif-bell-btn');
+      if (!listEl || !bellBtn) return;
 
-      students.forEach((st) => {
-        (st.programmingLanguages || []).forEach((x) => langs.add(x));
-        (st.technicalSkills || []).forEach((x) => skills.add(x));
-        (st.interests || []).forEach((x) => interests.add(x));
-      });
+      try {
+        const notifications = await S.fetchNotifications();
+        const unreadCount = notifications.filter((n) => !n.read).length;
 
-      langSelect.innerHTML = '<option value="">All Languages</option>' +
-        Array.from(langs).sort().map((v) => `<option value="${S.escapeHTML(v)}">${S.escapeHTML(v)}</option>`).join('');
+        const existingBadge = document.getElementById('notif-unread-badge');
+        if (unreadCount > 0) {
+          if (existingBadge) {
+            existingBadge.textContent = unreadCount;
+          } else {
+            const span = document.createElement('span');
+            span.className = 'notif-count';
+            span.id = 'notif-unread-badge';
+            span.textContent = unreadCount;
+            bellBtn.appendChild(span);
+          }
+        } else if (existingBadge) {
+          existingBadge.remove();
+        }
 
-      skillSelect.innerHTML = '<option value="">All Skills</option>' +
-        Array.from(skills).sort().map((v) => `<option value="${S.escapeHTML(v)}">${S.escapeHTML(v)}</option>`).join('');
+        listEl.innerHTML = notifications.length
+          ? notifications
+              .map(
+                (n) => `
+                <a href="${S.escapeHTML(n.link || 'peer-connect.html')}" class="dropdown-item ${n.read ? '' : 'unread'}" data-notif-id="${n.id}">
+                  <i class="fa-solid ${n.type === 'connection' ? 'fa-user-group' : 'fa-book'}" style="color:var(--primary-red); margin-top:3px;"></i>
+                  <div>
+                    <div>${S.escapeHTML(n.text)}</div>
+                    <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:3px;">${S.formatDate(n.createdAt)}</div>
+                  </div>
+                </a>`
+              )
+              .join('')
+          : `<div style="padding:20px; text-align:center; color:var(--text-secondary); font-size:0.85rem;">No notifications yet.</div>`;
+      } catch {
+        // Ignore notification refresh errors silently
+      }
+    }
 
-      interestSelect.innerHTML = '<option value="">All Interests</option>' +
-        Array.from(interests).sort().map((v) => `<option value="${S.escapeHTML(v)}">${S.escapeHTML(v)}</option>`).join('');
+    async function updateSummaryAndSuggestions() {
+      if (!summaryPill) return;
+      try {
+        const [accepted, suggestions] = await Promise.all([
+          S.fetchAcceptedConnectionsList(),
+          S.fetchPeerSuggestions()
+        ]);
+        const topMatch = suggestions[0];
+        summaryPill.innerHTML = `
+          <span class="badge badge-red" style="padding:7px 14px; font-size:0.82rem;">
+            <i class="fa-solid fa-handshake"></i> ${accepted.length} Connected Peer${accepted.length === 1 ? '' : 's'}
+          </span>
+          ${
+            topMatch
+              ? `<span class="badge badge-dark" style="padding:7px 14px; font-size:0.82rem;">
+                   <i class="fa-solid fa-sparkles"></i> Top Suggestion: ${S.escapeHTML(topMatch.fullName)} (${topMatch.match ? topMatch.match.percentage : 0}%)
+                 </span>`
+              : ''
+          }
+        `;
+      } catch {
+        summaryPill.innerHTML = '';
+      }
+    }
+
+    async function populateDropdowns() {
+      try {
+        const students = await S.fetchPeers({});
+        const langs = new Set();
+        const skills = new Set();
+        const interests = new Set();
+
+        students.forEach((st) => {
+          (st.programmingLanguages || []).forEach((x) => langs.add(x));
+          (st.technicalSkills || []).forEach((x) => skills.add(x));
+          (st.interests || []).forEach((x) => interests.add(x));
+        });
+
+        langSelect.innerHTML =
+          '<option value="">All Languages</option>' +
+          Array.from(langs)
+            .sort()
+            .map((v) => `<option value="${S.escapeHTML(v)}">${S.escapeHTML(v)}</option>`)
+            .join('');
+
+        skillSelect.innerHTML =
+          '<option value="">All Skills</option>' +
+          Array.from(skills)
+            .sort()
+            .map((v) => `<option value="${S.escapeHTML(v)}">${S.escapeHTML(v)}</option>`)
+            .join('');
+
+        interestSelect.innerHTML =
+          '<option value="">All Interests</option>' +
+          Array.from(interests)
+            .sort()
+            .map((v) => `<option value="${S.escapeHTML(v)}">${S.escapeHTML(v)}</option>`)
+            .join('');
+      } catch {
+        // Keep default empty dropdowns on error
+      }
     }
 
     function renderQuickChips() {
@@ -103,117 +166,113 @@
       ).join('');
     }
 
-    function renderIncomingRequests() {
+    async function renderIncomingRequests() {
       const banner = document.getElementById('incoming-requests-banner');
       const listEl = document.getElementById('incoming-requests-list');
       const countSpan = document.getElementById('incoming-req-count');
-      if (!user || !banner) return;
+      if (!banner) return;
 
-      const reqs = S.getIncomingRequests(user.id);
-      if (reqs.length === 0) {
-        banner.classList.add('hidden');
-        return;
-      }
+      try {
+        const reqs = await S.fetchIncomingConnectionRequests();
+        if (reqs.length === 0) {
+          banner.classList.add('hidden');
+          return;
+        }
 
-      banner.classList.remove('hidden');
-      countSpan.textContent = reqs.length;
-      listEl.innerHTML = reqs
-        .map(
-          (req) => `
-          <div class="request-chip-card">
-            <div style="display:flex; align-items:center; gap:10px; min-width:0;">
-              ${UI.renderAvatarHTML(req.sender, 'avatar-sm')}
-              <div style="min-width:0;">
-                <a href="profile.html?id=${encodeURIComponent(req.sender.id)}" style="font-weight:700; font-size:0.88rem; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${S.escapeHTML(req.sender.fullName)}</a>
-                <span style="font-size:0.76rem; color:var(--text-secondary);">${S.escapeHTML(req.sender.department)} • Sem ${S.escapeHTML(req.sender.semester)}</span>
+        banner.classList.remove('hidden');
+        countSpan.textContent = reqs.length;
+        listEl.innerHTML = reqs
+          .map(
+            (req) => `
+            <div class="request-chip-card">
+              <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+                ${UI.renderAvatarHTML(req.sender, 'avatar-sm')}
+                <div style="min-width:0;">
+                  <a href="profile.html?id=${encodeURIComponent(req.sender.id)}" style="font-weight:700; font-size:0.88rem; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${S.escapeHTML(req.sender.fullName)}</a>
+                  <span style="font-size:0.76rem; color:var(--text-secondary);">${S.escapeHTML(req.sender.department)} • Sem ${S.escapeHTML(req.sender.semester)}</span>
+                </div>
+              </div>
+              <div style="display:flex; gap:6px; flex-shrink:0;">
+                <button type="button" class="btn btn-primary btn-sm" data-accept-req="${req.connectionId}">Accept</button>
+                <button type="button" class="btn btn-outline btn-sm" data-reject-req="${req.connectionId}">Reject</button>
               </div>
             </div>
-            <div style="display:flex; gap:6px; flex-shrink:0;">
-              <button type="button" class="btn btn-primary btn-sm" data-accept-req="${req.id}">Accept</button>
-              <button type="button" class="btn btn-outline btn-sm" data-reject-req="${req.id}">Reject</button>
-            </div>
-          </div>
-        `
-        )
-        .join('');
+          `
+          )
+          .join('');
+      } catch {
+        banner.classList.add('hidden');
+      }
     }
 
-    function renderConnectionButton(student, conn) {
-      if (!user) {
-        return `<a href="login.html?redirect=peer-connect.html" class="btn btn-primary btn-sm"><i class="fa-solid fa-user-plus"></i> Connect</a>`;
+    function renderConnectionButton(student) {
+      const status = student.connectionStatus || 'none';
+      const connId = student.connectionId;
+
+      if (status === 'connected') {
+        return `
+          <button type="button" class="btn btn-outline btn-sm" data-remove-conn="${connId}" data-peer-name="${S.escapeHTML(student.fullName)}" style="border-color:var(--success); color:var(--success); background:var(--success-soft);">
+            <i class="fa-solid fa-check"></i> Connected (Remove)
+          </button>`;
       }
-      if (conn.status === 'connected') {
-        return `<button type="button" class="btn btn-outline btn-sm" disabled style="border-color:var(--success); color:var(--success); background:var(--success-soft); cursor:default;"><i class="fa-solid fa-check"></i> Connected</button>`;
+      if (status === 'pending_sent') {
+        return `<button type="button" class="btn btn-outline-red btn-sm" disabled style="cursor:default;"><i class="fa-solid fa-clock"></i> Request Sent</button>`;
       }
-      if (conn.status === 'pending_sent') {
-        return `<button type="button" class="btn btn-outline-red btn-sm" data-cancel-conn="${student.id}"><i class="fa-solid fa-xmark"></i> Cancel Request</button>`;
-      }
-      if (conn.status === 'pending_received') {
-        return `<button type="button" class="btn btn-primary btn-sm" data-accept-req="${conn.record.id}"><i class="fa-solid fa-check"></i> Accept Request</button>`;
+      if (status === 'pending_received') {
+        return `<button type="button" class="btn btn-primary btn-sm" data-accept-req="${connId}"><i class="fa-solid fa-check"></i> Accept Request</button>`;
       }
       return `<button type="button" class="btn btn-primary btn-sm" data-send-conn="${student.id}"><i class="fa-solid fa-user-plus"></i> Connect</button>`;
     }
 
-    function renderPeers() {
-      updateSummaryPill();
-      renderIncomingRequests();
+    async function renderPeers() {
+      const requestToken = ++activeRequestToken;
 
-      const q = searchInput.value.trim().toLowerCase();
-      const dept = deptSelect.value;
-      const sem = semSelect.value;
-      const lang = langSelect.value.toLowerCase();
-      const skill = skillSelect.value.toLowerCase();
-      const interest = interestSelect.value.toLowerCase();
-      const quickSkill = activeQuickSkill.toLowerCase();
-      const sortBy = sortSelect.value;
+      gridEl.innerHTML = `
+        <div class="empty-state" style="grid-column: 1 / -1;">
+          <div class="empty-state-icon"><i class="fa-solid fa-spinner fa-spin"></i></div>
+          <h3>Loading Students...</h3>
+          <p>Fetching peer profiles and match scores from the server.</p>
+        </div>
+      `;
 
-      let students = S.getAllStudents().filter((st) => !user || st.id !== user.id);
+      const filters = {
+        q: searchInput.value.trim(),
+        department: deptSelect.value,
+        semester: semSelect.value,
+        language: langSelect.value,
+        skill: activeQuickSkill || skillSelect.value,
+        interest: interestSelect.value,
+        sort: sortSelect.value
+      };
 
-      let enriched = students
-        .filter((st) => {
-          const allSkills = [...(st.programmingLanguages || []), ...(st.technicalSkills || [])];
-          const allSkillsNorm = allSkills.map((s) => s.toLowerCase());
-          const allIntsNorm = (st.interests || []).map((i) => i.toLowerCase());
+      try {
+        await Promise.all([
+          updateSummaryAndSuggestions(),
+          renderIncomingRequests(),
+          syncNotificationsDropdown()
+        ]);
+        cachedPeers = await S.fetchPeers(filters);
+      } catch (err) {
+        if (requestToken !== activeRequestToken) return;
+        countEl.textContent = 'Showing 0 students';
+        gridEl.innerHTML = `
+          <div class="empty-state" style="grid-column: 1 / -1;">
+            <div class="empty-state-icon"><i class="fa-solid fa-circle-exclamation"></i></div>
+            <h3>Unable to Load Students</h3>
+            <p>${S.escapeHTML((err && err.message) || 'Please try again.')}</p>
+            <button type="button" class="btn btn-primary btn-sm" id="peer-retry-btn">Retry</button>
+          </div>
+        `;
+        const retryBtn = document.getElementById('peer-retry-btn');
+        if (retryBtn) retryBtn.addEventListener('click', renderPeers);
+        return;
+      }
 
-          if (q) {
-            const haystack = [
-              st.fullName,
-              st.usn,
-              st.department,
-              ...allSkills,
-              ...(st.interests || []),
-              st.learningGoals,
-              st.about
-            ]
-              .join(' ')
-              .toLowerCase();
-            if (!haystack.includes(q)) return false;
-          }
+      if (requestToken !== activeRequestToken) return;
 
-          if (dept && st.department !== dept) return false;
-          if (sem && String(st.semester) !== String(sem)) return false;
-          if (lang && !(st.programmingLanguages || []).some((l) => l.toLowerCase() === lang)) return false;
-          if (skill && !(st.technicalSkills || []).some((sk) => sk.toLowerCase() === skill)) return false;
-          if (interest && !allIntsNorm.includes(interest)) return false;
-          if (quickSkill && !allSkillsNorm.includes(quickSkill)) return false;
+      countEl.textContent = `Showing ${cachedPeers.length} student${cachedPeers.length === 1 ? '' : 's'}`;
 
-          return true;
-        })
-        .map((st) => ({
-          student: st,
-          match: user ? S.calculatePeerMatch(user, st) : { percentage: 0, matchedSkills: [], matchedInterests: [] },
-          conn: user ? S.getConnectionStatus(user.id, st.id) : { status: 'none', record: null }
-        }));
-
-      enriched.sort((a, b) => {
-        if (sortBy === 'name') return a.student.fullName.localeCompare(b.student.fullName);
-        if (sortBy === 'semester') return Number(a.student.semester) - Number(b.student.semester);
-        return b.match.percentage - a.match.percentage;
-      });
-
-      countEl.textContent = `Showing ${enriched.length} student${enriched.length === 1 ? '' : 's'}`;
-
-      if (enriched.length === 0) {
+      if (cachedPeers.length === 0) {
         gridEl.innerHTML = `
           <div class="empty-state" style="grid-column: 1 / -1;">
             <div class="empty-state-icon"><i class="fa-solid fa-users-slash"></i></div>
@@ -227,8 +286,9 @@
         return;
       }
 
-      gridEl.innerHTML = enriched
-        .map(({ student, match, conn }) => {
+      gridEl.innerHTML = cachedPeers
+        .map((student) => {
+          const match = student.match || { percentage: 0, matchedSkills: [], matchedInterests: [] };
           const matchedSet = new Set(
             [...match.matchedSkills, ...match.matchedInterests].map((x) => x.toLowerCase())
           );
@@ -246,13 +306,9 @@
                     </div>
                   </div>
                 </div>
-                ${
-                  user
-                    ? `<span class="match-badge ${match.percentage >= 60 ? 'high' : ''}" title="Calculated from ${match.matchedSkills.length} shared skills and ${match.matchedInterests.length} shared interests">
-                         Skills Match: ${match.percentage}%
-                       </span>`
-                    : `<span class="badge badge-gray">${S.escapeHTML(student.academicYear)}</span>`
-                }
+                <span class="match-badge ${match.percentage >= 60 ? 'high' : ''}" title="Calculated from ${match.matchedSkills.length} shared skills and ${match.matchedInterests.length} shared interests">
+                  Skills Match: ${match.percentage}%
+                </span>
               </div>
 
               <p class="peer-intro">${S.escapeHTML(student.about)}</p>
@@ -291,7 +347,7 @@
                 <button type="button" class="btn btn-outline btn-sm" data-view-peer="${student.id}">
                   <i class="fa-regular fa-id-card"></i> View Profile
                 </button>
-                ${renderConnectionButton(student, conn)}
+                ${renderConnectionButton(student)}
               </div>
             </article>
           `;
@@ -299,12 +355,25 @@
         .join('');
     }
 
-    function openPeerDetailModal(studentId) {
-      const st = S.getStudentById(studentId);
+    async function openPeerDetailModal(studentId) {
+      const cached = cachedPeers.find((p) => String(p.id) === String(studentId));
+      let st = cached;
+      try {
+        const fullProfile = await S.fetchProfileById(studentId);
+        if (fullProfile) {
+          st = {
+            ...fullProfile,
+            match: cached ? cached.match : null,
+            connectionStatus: cached ? cached.connectionStatus : 'none',
+            connectionId: cached ? cached.connectionId : null
+          };
+        }
+      } catch {
+        // Fallback to cached peer summary if needed
+      }
       if (!st) return;
 
-      const match = user ? S.calculatePeerMatch(user, st) : null;
-      const conn = user ? S.getConnectionStatus(user.id, st.id) : { status: 'none' };
+      const match = st.match || { percentage: 0, matchedSkills: [], matchedInterests: [] };
 
       document.getElementById('peer-modal-title').textContent = st.fullName;
       document.getElementById('peer-modal-body').innerHTML = `
@@ -319,21 +388,17 @@
               <div style="font-size:0.84rem; color:var(--text-secondary); margin-top:2px;">${S.escapeHTML(st.college)}</div>
             </div>
           </div>
-          ${
-            match
-              ? `<div style="text-align:right;">
-                   <span class="match-badge ${match.percentage >= 60 ? 'high' : ''}">Skills Match: ${match.percentage}%</span>
-                   <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:4px;">
-                     ${match.matchedSkills.length} skill(s), ${match.matchedInterests.length} interest(s) matched
-                   </div>
-                 </div>`
-              : ''
-          }
+          <div style="text-align:right;">
+            <span class="match-badge ${match.percentage >= 60 ? 'high' : ''}">Skills Match: ${match.percentage}%</span>
+            <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:4px;">
+              ${match.matchedSkills.length} skill(s), ${match.matchedInterests.length} interest(s) matched
+            </div>
+          </div>
         </div>
 
         <div style="margin-bottom:16px;">
           <div class="peer-block-label">About</div>
-          <p style="font-size:0.92rem; color:var(--text-primary);">${S.escapeHTML(st.about)}</p>
+          <p style="font-size:0.92rem; color:var(--text-primary);">${S.escapeHTML(st.about || 'No introduction added yet.')}</p>
         </div>
 
         <div style="margin-bottom:16px;">
@@ -354,7 +419,7 @@
 
         <div class="peer-goal-box" style="margin-bottom:16px;">
           <div class="peer-block-label">Learning Goals</div>
-          <p style="font-size:0.9rem;">${S.escapeHTML(st.learningGoals)}</p>
+          <p style="font-size:0.9rem;">${S.escapeHTML(st.learningGoals || 'No learning goals specified yet.')}</p>
         </div>
 
         ${
@@ -378,7 +443,7 @@
 
       document.getElementById('peer-modal-footer').innerHTML = `
         <a href="profile.html?id=${encodeURIComponent(st.id)}" class="btn btn-outline btn-sm">Open Full Profile Page</a>
-        ${renderConnectionButton(st, conn)}
+        ${renderConnectionButton(st)}
       `;
 
       UI.openModal('peer-detail-modal');
@@ -397,12 +462,16 @@
       renderPeers();
     }
 
-    [searchInput, deptSelect, semSelect, langSelect, skillSelect, interestSelect, sortSelect].forEach(
-      (el) => {
-        el.addEventListener('input', renderPeers);
-        el.addEventListener('change', renderPeers);
-      }
-    );
+    searchInput.addEventListener('input', () => {
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => {
+        renderPeers();
+      }, 250);
+    });
+
+    [deptSelect, semSelect, langSelect, skillSelect, interestSelect, sortSelect].forEach((el) => {
+      el.addEventListener('change', () => renderPeers());
+    });
 
     quickChipsEl.addEventListener('click', (e) => {
       const chip = e.target.closest('[data-quick-skill]');
@@ -415,8 +484,21 @@
 
     resetBtn.addEventListener('click', resetFilters);
 
-    // Delegated actions across grid, banner, and modal
-    document.addEventListener('click', (e) => {
+    // Delegated actions across grid, banner, modal, and topbar notifications
+    document.addEventListener('click', async (e) => {
+      const notifLink = e.target.closest('[data-notif-id]');
+      if (notifLink) {
+        const notifId = notifLink.dataset.notifId;
+        try {
+          await S.markNotificationRead(notifId);
+          notifLink.classList.remove('unread');
+          await syncNotificationsDropdown();
+        } catch {
+          // Ignore mark-read error on navigation
+        }
+        return;
+      }
+
       const viewBtn = e.target.closest('[data-view-peer]');
       if (viewBtn) {
         openPeerDetailModal(viewBtn.dataset.viewPeer);
@@ -424,43 +506,77 @@
       }
 
       const sendBtn = e.target.closest('[data-send-conn]');
-      if (sendBtn && user) {
-        const targetId = sendBtn.dataset.sendConn;
-        S.sendConnectionRequest(user.id, targetId);
-        UI.showToast('Connection request sent!', 'success');
-        UI.closeModal('peer-detail-modal');
-        renderPeers();
-        return;
-      }
-
-      const cancelBtn = e.target.closest('[data-cancel-conn]');
-      if (cancelBtn && user) {
-        S.cancelConnectionRequest(user.id, cancelBtn.dataset.cancelConn);
-        UI.showToast('Pending request cancelled.', 'info');
-        UI.closeModal('peer-detail-modal');
-        renderPeers();
+      if (sendBtn) {
+        if (sendBtn.disabled) return;
+        sendBtn.disabled = true;
+        try {
+          await S.sendPeerConnectionRequest(sendBtn.dataset.sendConn);
+          UI.showToast('Connection request sent!', 'success');
+          UI.closeModal('peer-detail-modal');
+          await renderPeers();
+        } catch (err) {
+          UI.showToast((err && err.message) || 'Failed to send connection request.', 'error');
+          sendBtn.disabled = false;
+        }
         return;
       }
 
       const acceptBtn = e.target.closest('[data-accept-req]');
-      if (acceptBtn && user) {
-        S.respondToConnectionRequest(acceptBtn.dataset.acceptReq, true);
-        UI.showToast('Peer connection accepted!', 'success');
-        UI.closeModal('peer-detail-modal');
-        renderPeers();
+      if (acceptBtn) {
+        if (acceptBtn.disabled) return;
+        acceptBtn.disabled = true;
+        try {
+          await S.acceptConnectionRequest(acceptBtn.dataset.acceptReq);
+          UI.showToast('Peer connection accepted!', 'success');
+          UI.closeModal('peer-detail-modal');
+          await renderPeers();
+        } catch (err) {
+          UI.showToast((err && err.message) || 'Failed to accept request.', 'error');
+          acceptBtn.disabled = false;
+        }
         return;
       }
 
       const rejectBtn = e.target.closest('[data-reject-req]');
-      if (rejectBtn && user) {
-        S.respondToConnectionRequest(rejectBtn.dataset.rejectReq, false);
-        UI.showToast('Connection request rejected.', 'info');
-        renderPeers();
+      if (rejectBtn) {
+        if (rejectBtn.disabled) return;
+        rejectBtn.disabled = true;
+        try {
+          await S.rejectConnectionRequest(rejectBtn.dataset.rejectReq);
+          UI.showToast('Connection request rejected.', 'info');
+          await renderPeers();
+        } catch (err) {
+          UI.showToast((err && err.message) || 'Failed to reject request.', 'error');
+          rejectBtn.disabled = false;
+        }
+        return;
+      }
+
+      const removeBtn = e.target.closest('[data-remove-conn]');
+      if (removeBtn) {
+        const connId = removeBtn.dataset.removeConn;
+        const peerName = removeBtn.dataset.peerName || 'this peer';
+        UI.confirmDialog({
+          title: 'Remove Connection',
+          message: `Remove "${peerName}" from your accepted connections?`,
+          confirmLabel: 'Remove',
+          confirmClass: 'btn-danger',
+          onConfirm: async () => {
+            try {
+              await S.removeConnection(connId);
+              UI.showToast('Connection removed.', 'info');
+              UI.closeModal('peer-detail-modal');
+              await renderPeers();
+            } catch (err) {
+              UI.showToast((err && err.message) || 'Failed to remove connection.', 'error');
+            }
+          }
+        });
       }
     });
 
-    populateDropdowns();
+    await populateDropdowns();
     renderQuickChips();
-    renderPeers();
+    await renderPeers();
   });
 })();

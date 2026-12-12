@@ -2,8 +2,9 @@
  * ============================================================================
  * PEER PORTAL — ADMIN DASHBOARD CONTROLLER (admin.js)
  * ============================================================================
- * Separate mock admin authentication & moderation console for managing
- * students, academic resources, categories, and reported content.
+ * Connected to backend /api/v1/admin/* APIs.
+ * Supports Overview, Student Management (Block/Unblock), Resource Moderation,
+ * Category CRUD, Report Management, and Super Admin Role Management.
  * ============================================================================
  */
 
@@ -13,115 +14,199 @@
   const S = window.PeerPortalStorage;
   const UI = window.PeerPortalUI;
 
-  const DEMO_ADMIN_EMAIL = 'admin@peerportal.edu';
-  const DEMO_ADMIN_PW = 'Admin@123';
-
   document.addEventListener('DOMContentLoaded', () => {
     const gate = document.getElementById('admin-gate');
     const shell = document.getElementById('admin-shell');
     const loginForm = document.getElementById('admin-login-form');
-    const fillBtn = document.getElementById('fill-demo-admin-btn');
     const tabContent = document.getElementById('admin-tab-content');
     const sidebar = document.getElementById('admin-sidebar');
     const overlay = document.getElementById('admin-sidebar-overlay');
+    const adminNavBtn = document.getElementById('admin-nav-admins');
+    const roleBadge = document.getElementById('admin-role-badge');
 
     let currentTab = 'overview';
     let studentSearchQuery = '';
+    let resourceStatusFilter = '';
+    let currentAdminUser = null;
+    let latestDashboardData = null;
 
-    function syncAuthView() {
-      const session = S.getAdminSession();
-      if (session && session.role === 'admin') {
+    async function syncAuthView() {
+      const user = await S.fetchCurrentUser();
+      const errEl = document.getElementById('admin-login-error');
+
+      if (user && user.role === 'admin') {
+        currentAdminUser = user;
         gate.classList.add('hidden');
         shell.classList.remove('hidden');
-        renderAll();
+
+        if (adminNavBtn) {
+          if (user.isSuperAdmin) {
+            adminNavBtn.classList.remove('hidden');
+          } else {
+            adminNavBtn.classList.add('hidden');
+            if (currentTab === 'admins') currentTab = 'overview';
+          }
+        }
+
+        if (roleBadge) {
+          roleBadge.innerHTML = user.isSuperAdmin
+            ? '<i class="fa-solid fa-crown"></i> Super Admin'
+            : '<i class="fa-solid fa-shield-halved"></i> Admin';
+        }
+
+        await renderAll();
       } else {
+        currentAdminUser = null;
         gate.classList.remove('hidden');
         shell.classList.add('hidden');
+        if (adminNavBtn) adminNavBtn.classList.add('hidden');
+        if (user && user.role !== 'admin' && errEl && !errEl.textContent) {
+          errEl.textContent = 'Access denied: administrator privileges are required.';
+        }
       }
     }
 
-    if (fillBtn) {
-      fillBtn.addEventListener('click', () => {
-        document.getElementById('admin-email').value = DEMO_ADMIN_EMAIL;
-        document.getElementById('admin-password').value = DEMO_ADMIN_PW;
-        document.getElementById('admin-login-error').textContent = '';
-      });
-    }
-
-    loginForm.addEventListener('submit', (e) => {
+    loginForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const email = document.getElementById('admin-email').value.trim().toLowerCase();
       const pw = document.getElementById('admin-password').value;
       const errEl = document.getElementById('admin-login-error');
       errEl.textContent = '';
 
-      if (email !== DEMO_ADMIN_EMAIL || pw !== DEMO_ADMIN_PW) {
-        errEl.textContent = 'Invalid admin credentials. Use demo admin credentials below.';
+      if (!email || !pw) {
+        errEl.textContent = 'Administrator email and password are required.';
         return;
       }
 
-      S.setAdminSession(email);
-      UI.showToast('Signed in to Admin Console.', 'success');
-      syncAuthView();
+      const submitBtn = loginForm.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+
+      try {
+        const result = await S.loginUser(email, pw, true);
+        if (!result || !result.user || result.user.role !== 'admin') {
+          await S.logoutUser();
+          errEl.textContent = 'Access denied: this account does not have administrator privileges.';
+          UI.showToast('Access denied: administrator privileges required.', 'error');
+          return;
+        }
+        UI.showToast('Signed in to Admin Console.', 'success');
+        await syncAuthView();
+      } catch (err) {
+        errEl.textContent = (err && err.message) || 'Invalid administrator credentials.';
+        UI.showToast(errEl.textContent, 'error');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
     });
 
-    document.getElementById('admin-logout-btn').addEventListener('click', () => {
-      S.clearAdminSession();
+    document.getElementById('admin-logout-btn').addEventListener('click', async () => {
+      await S.logoutUser();
       UI.showToast('Logged out of Admin Console.', 'info');
-      syncAuthView();
+      await syncAuthView();
     });
 
-    // Responsive Sidebar Drawer
-    document.getElementById('admin-sidebar-toggle').addEventListener('click', () => {
-      sidebar.classList.add('open');
-      overlay.classList.add('open');
-    });
+    // Responsive Sidebar Drawer & Desktop Compact Toggle
+    const adminShell = document.getElementById('admin-shell');
+    const adminToggleBtn = document.getElementById('admin-sidebar-toggle');
+    const isDesktopViewport = () => window.innerWidth > 960;
+
+    const syncAdminToggleAria = () => {
+      if (!adminToggleBtn) return;
+      if (isDesktopViewport()) {
+        const collapsed = adminShell ? adminShell.classList.contains('sidebar-collapsed') : false;
+        adminToggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        adminToggleBtn.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+      } else {
+        const open = sidebar.classList.contains('open');
+        adminToggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        adminToggleBtn.setAttribute('aria-label', open ? 'Close navigation menu' : 'Open navigation menu');
+      }
+    };
+
+    if (adminShell && localStorage.getItem('pp_sidebar_collapsed') === '1') {
+      adminShell.classList.add('sidebar-collapsed');
+    }
+    syncAdminToggleAria();
+
     const closeDrawer = () => {
       sidebar.classList.remove('open');
       overlay.classList.remove('open');
+      syncAdminToggleAria();
     };
+
+    adminToggleBtn.addEventListener('click', () => {
+      if (isDesktopViewport() && adminShell) {
+        const collapsed = adminShell.classList.toggle('sidebar-collapsed');
+        localStorage.setItem('pp_sidebar_collapsed', collapsed ? '1' : '0');
+        syncAdminToggleAria();
+        return;
+      }
+      const willOpen = !sidebar.classList.contains('open');
+      sidebar.classList.toggle('open', willOpen);
+      overlay.classList.toggle('open', willOpen);
+      syncAdminToggleAria();
+    });
     document.getElementById('admin-sidebar-close').addEventListener('click', closeDrawer);
     overlay.addEventListener('click', closeDrawer);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && sidebar.classList.contains('open')) {
+        closeDrawer();
+      }
+    });
+    window.addEventListener('resize', () => {
+      if (isDesktopViewport() && sidebar.classList.contains('open')) {
+        closeDrawer();
+      } else {
+        syncAdminToggleAria();
+      }
+    });
 
     // Tab Navigation
     document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', async () => {
+        const nextTab = btn.dataset.adminTab;
+        if (nextTab === 'admins' && (!currentAdminUser || !currentAdminUser.isSuperAdmin)) {
+          UI.showToast('Forbidden: Super Admin access required.', 'error');
+          return;
+        }
         document.querySelectorAll('[data-admin-tab]').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
-        currentTab = btn.dataset.adminTab;
+        currentTab = nextTab;
         closeDrawer();
-        renderTab();
+        await renderTab();
       });
     });
 
-    function updateKPIs() {
-      const students = S.getAllStudents();
-      const resources = S.getAllResources();
-      const reports = S.getData(S.STORAGE_KEYS.REPORTS, []);
-      const depts = new Set(students.map((s) => s.department).filter(Boolean));
-      const pendingReports = reports.filter((r) => r.status === 'Pending').length;
+    async function updateKPIs() {
+      try {
+        const dash = await S.fetchAdminDashboard();
+        latestDashboardData = dash;
+        const stats = dash.stats || {};
+        const depts = Array.isArray(dash.studentsByDepartment)
+          ? dash.studentsByDepartment.length
+          : 0;
 
-      document.getElementById('admin-stat-students').textContent = students.length;
-      document.getElementById('admin-stat-resources').textContent = resources.length;
-      document.getElementById('admin-stat-depts').textContent = depts.size;
-      document.getElementById('admin-stat-reports').textContent = pendingReports;
-      document.getElementById('admin-pending-badge').textContent = pendingReports;
+        document.getElementById('admin-stat-students').textContent = stats.totalStudents ?? 0;
+        document.getElementById('admin-stat-resources').textContent = stats.totalResources ?? 0;
+        document.getElementById('admin-stat-depts').textContent = depts;
+        document.getElementById('admin-stat-reports').textContent = stats.pendingReports ?? 0;
+        document.getElementById('admin-pending-badge').textContent = stats.pendingReports ?? 0;
+      } catch (err) {
+        UI.showToast((err && err.message) || 'Failed to load dashboard statistics.', 'error');
+      }
     }
 
-    function renderOverview() {
-      const students = S.getAllStudents();
-      const resources = S.getAllResources();
-      const deptCounts = {};
-      students.forEach((s) => {
-        deptCounts[s.department] = (deptCounts[s.department] || 0) + 1;
-      });
-      const catCounts = {};
-      resources.forEach((r) => {
-        catCounts[r.category] = (catCounts[r.category] || 0) + 1;
-      });
+    async function renderOverview() {
+      if (!latestDashboardData) {
+        await updateKPIs();
+      }
+      const dash = latestDashboardData || {};
+      const deptRows = Array.isArray(dash.studentsByDepartment) ? dash.studentsByDepartment : [];
+      const catRows = Array.isArray(dash.resourcesByCategory) ? dash.resourcesByCategory : [];
+      const stats = dash.stats || {};
 
-      const maxDept = Math.max(1, ...Object.values(deptCounts));
-      const maxCat = Math.max(1, ...Object.values(catCounts));
+      const maxDept = Math.max(1, ...deptRows.map((d) => Number(d.count) || 0));
+      const maxCat = Math.max(1, ...catRows.map((c) => Number(c.count) || 0));
 
       tabContent.innerHTML = `
         <div class="dashboard-grid">
@@ -129,58 +214,63 @@
             <div class="panel-header">
               <h2 class="panel-title"><i class="fa-solid fa-building-columns"></i> Students by Department</h2>
             </div>
-            ${Object.entries(deptCounts)
-              .map(
-                ([dept, count]) => `
-                <div style="margin-bottom:14px;">
-                  <div style="display:flex; justify-content:space-between; font-size:0.88rem; font-weight:600;">
-                    <span>${S.escapeHTML(dept)}</span>
-                    <span>${count} student${count === 1 ? '' : 's'}</span>
-                  </div>
-                  <div class="bar-track"><div class="bar-fill" style="width:${Math.round((count / maxDept) * 100)}%;"></div></div>
-                </div>`
-              )
-              .join('')}
+            ${
+              deptRows.length
+                ? deptRows
+                    .map(
+                      (d) => `
+                      <div style="margin-bottom:14px;">
+                        <div style="display:flex; justify-content:space-between; font-size:0.88rem; font-weight:600;">
+                          <span>${S.escapeHTML(d.department)}</span>
+                          <span>${d.count} student${d.count === 1 ? '' : 's'}</span>
+                        </div>
+                        <div class="bar-track"><div class="bar-fill" style="width:${Math.round((d.count / maxDept) * 100)}%;"></div></div>
+                      </div>`
+                    )
+                    .join('')
+                : '<p style="color:var(--text-secondary); font-size:0.88rem;">No registered students yet.</p>'
+            }
           </div>
 
           <div class="panel-card">
             <div class="panel-header">
               <h2 class="panel-title"><i class="fa-solid fa-layer-group"></i> Resources by Category</h2>
+              <span class="badge badge-gray">Published: ${stats.publishedResources ?? 0} • Removed: ${stats.removedResources ?? 0}</span>
             </div>
-            ${Object.entries(catCounts)
-              .map(
-                ([cat, count]) => `
-                <div style="margin-bottom:14px;">
-                  <div style="display:flex; justify-content:space-between; font-size:0.88rem; font-weight:600;">
-                    <span>${S.escapeHTML(cat)}</span>
-                    <span>${count}</span>
-                  </div>
-                  <div class="bar-track"><div class="bar-fill" style="width:${Math.round((count / maxCat) * 100)}%; background:var(--secondary-black);"></div></div>
-                </div>`
-              )
-              .join('')}
+            ${
+              catRows.length
+                ? catRows
+                    .map(
+                      (c) => `
+                      <div style="margin-bottom:14px;">
+                        <div style="display:flex; justify-content:space-between; font-size:0.88rem; font-weight:600;">
+                          <span>${S.escapeHTML(c.category)}</span>
+                          <span>${c.count}</span>
+                        </div>
+                        <div class="bar-track"><div class="bar-fill" style="width:${Math.round((c.count / maxCat) * 100)}%; background:var(--secondary-black);"></div></div>
+                      </div>`
+                    )
+                    .join('')
+                : '<p style="color:var(--text-secondary); font-size:0.88rem;">No categories configured yet.</p>'
+            }
           </div>
         </div>
       `;
     }
 
-    function renderStudentsTab() {
-      const students = S.getAllStudents().filter((st) => {
-        if (!studentSearchQuery) return true;
-        const q = studentSearchQuery.toLowerCase();
-        return (
-          st.fullName.toLowerCase().includes(q) ||
-          st.usn.toLowerCase().includes(q) ||
-          st.department.toLowerCase().includes(q) ||
-          st.email.toLowerCase().includes(q)
-        );
-      });
+    async function renderStudentsTab() {
+      let students = [];
+      try {
+        students = await S.fetchAdminStudents(studentSearchQuery);
+      } catch (err) {
+        UI.showToast((err && err.message) || 'Failed to load students.', 'error');
+      }
 
       tabContent.innerHTML = `
         <div class="table-card">
           <div class="table-toolbar">
-            <h2 style="font-size:1.1rem;">Registered Students (${students.length})</h2>
-            <input type="search" id="admin-student-search" class="form-control" style="max-width:320px;" placeholder="Search student name, USN, branch..." value="${S.escapeHTML(studentSearchQuery)}">
+            <h2 style="font-size:1.1rem;">Students Management (${students.length})</h2>
+            <input type="search" id="admin-student-search" class="form-control" style="max-width:320px;" placeholder="Search student name, USN, email, branch..." value="${S.escapeHTML(studentSearchQuery)}">
           </div>
           <div class="table-responsive">
             <table class="data-table">
@@ -188,10 +278,10 @@
                 <tr>
                   <th>Student</th>
                   <th>USN</th>
+                  <th>Email</th>
                   <th>Department</th>
-                  <th>Semester</th>
-                  <th>Top Skills</th>
-                  <th>Joined</th>
+                  <th>Account Status</th>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -206,15 +296,25 @@
                               ${UI.renderAvatarHTML(st, 'avatar-sm')}
                               <div>
                                 <div style="font-weight:700;">${S.escapeHTML(st.fullName)}</div>
-                                <div style="font-size:0.78rem; color:var(--text-secondary);">${S.escapeHTML(st.email)}</div>
+                                <div style="font-size:0.78rem; color:var(--text-secondary);">Joined ${S.formatDate(st.joinedAt)}</div>
                               </div>
                             </div>
                           </td>
                           <td class="mono">${S.escapeHTML(st.usn)}</td>
-                          <td>${S.escapeHTML(st.department)}</td>
-                          <td>Sem ${S.escapeHTML(st.semester)}</td>
-                          <td>${[...(st.programmingLanguages || []), ...(st.technicalSkills || [])].slice(0, 3).map((x) => `<span class="skill-tag">${S.escapeHTML(x)}</span>`).join(' ')}</td>
-                          <td>${S.formatDate(st.joinedAt)}</td>
+                          <td>${S.escapeHTML(st.email)}</td>
+                          <td>${S.escapeHTML(st.department)} • Sem ${S.escapeHTML(st.semester)}</td>
+                          <td>
+                            <span class="badge ${st.isActive ? 'badge-success' : 'badge-warning'}">
+                              ${st.isActive ? 'Active' : 'Blocked'}
+                            </span>
+                          </td>
+                          <td>
+                            ${
+                              st.isActive
+                                ? `<button type="button" class="btn btn-danger btn-sm" data-block-student="${st.id}" data-student-name="${S.escapeHTML(st.fullName)}">Block Student</button>`
+                                : `<button type="button" class="btn btn-outline btn-sm" data-unblock-student="${st.id}" data-student-name="${S.escapeHTML(st.fullName)}">Unblock Student</button>`
+                            }
+                          </td>
                         </tr>`
                         )
                         .join('')
@@ -237,12 +337,32 @@
       }
     }
 
-    function renderResourcesTab() {
-      const resources = S.getAllResources();
+    async function renderResourcesTab() {
+      let resources = [];
+      let pendingCount = 0;
+      try {
+        const [allList, pendingList] = await Promise.all([
+          resourceStatusFilter === 'pending'
+            ? S.fetchAdminPendingResources()
+            : S.fetchAdminResources(resourceStatusFilter),
+          S.fetchAdminPendingResources(),
+        ]);
+        resources = allList;
+        pendingCount = pendingList.length;
+      } catch (err) {
+        UI.showToast((err && err.message) || 'Failed to load resources.', 'error');
+      }
+
       tabContent.innerHTML = `
         <div class="table-card">
-          <div class="table-toolbar">
+          <div class="table-toolbar" style="flex-wrap:wrap; gap:10px;">
             <h2 style="font-size:1.1rem;">Academic Resources Moderation (${resources.length})</h2>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm ${resourceStatusFilter === '' ? 'btn-primary' : 'btn-outline'}" data-res-filter="">All</button>
+              <button type="button" class="btn btn-sm ${resourceStatusFilter === 'Published' ? 'btn-primary' : 'btn-outline'}" data-res-filter="Published">Published</button>
+              <button type="button" class="btn btn-sm ${resourceStatusFilter === 'Removed' ? 'btn-primary' : 'btn-outline'}" data-res-filter="Removed">Removed</button>
+              <button type="button" class="btn btn-sm ${resourceStatusFilter === 'pending' ? 'btn-primary' : 'btn-outline'}" data-res-filter="pending">Flagged / Moderation (${pendingCount})</button>
+            </div>
           </div>
           <div class="table-responsive">
             <table class="data-table">
@@ -252,32 +372,44 @@
                   <th>Category</th>
                   <th>Dept / Sem</th>
                   <th>Uploaded By</th>
-                  <th>Downloads</th>
+                  <th>Status</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                ${resources
-                  .map(
-                    (res) => `
-                    <tr>
-                      <td>
-                        <div style="font-weight:700;">${S.escapeHTML(res.title)}</div>
-                        <div style="font-size:0.77rem; color:var(--text-secondary);">${S.escapeHTML(res.subject)} • ${S.escapeHTML(res.fileType)}</div>
-                      </td>
-                      <td><span class="badge badge-gray">${S.escapeHTML(res.category)}</span></td>
-                      <td>${S.escapeHTML(res.department)} • Sem ${S.escapeHTML(res.semester)}</td>
-                      <td>${S.escapeHTML(res.uploadedByName)}</td>
-                      <td>${res.downloads || 0}</td>
-                      <td>
-                        <div class="table-actions">
-                          <button type="button" class="btn btn-outline btn-sm" data-admin-preview="${res.id}">View</button>
-                          <button type="button" class="btn btn-danger btn-sm" data-admin-delete-res="${res.id}">Delete</button>
-                        </div>
-                      </td>
-                    </tr>`
-                  )
-                  .join('')}
+                ${
+                  resources.length
+                    ? resources
+                        .map(
+                          (res) => `
+                        <tr>
+                          <td>
+                            <div style="font-weight:700;">${S.escapeHTML(res.title)}</div>
+                            <div style="font-size:0.77rem; color:var(--text-secondary);">${S.escapeHTML(res.subject)} • ${S.escapeHTML(res.fileType)}</div>
+                          </td>
+                          <td><span class="badge badge-gray">${S.escapeHTML(res.category)}</span></td>
+                          <td>${S.escapeHTML(res.department)} • Sem ${S.escapeHTML(res.semester)}</td>
+                          <td>${S.escapeHTML(res.uploadedByName)}</td>
+                          <td>
+                            <span class="badge ${res.status === 'Published' ? 'badge-success' : 'badge-warning'}">
+                              ${S.escapeHTML(res.status)}
+                            </span>
+                          </td>
+                          <td>
+                            <div class="table-actions">
+                              <button type="button" class="btn btn-outline btn-sm" data-admin-preview="${res.id}">View</button>
+                              ${
+                                res.status === 'Removed'
+                                  ? `<button type="button" class="btn btn-primary btn-sm" data-admin-approve-res="${res.id}">Approve</button>`
+                                  : `<button type="button" class="btn btn-danger btn-sm" data-admin-reject-res="${res.id}">Reject</button>`
+                              }
+                            </div>
+                          </td>
+                        </tr>`
+                        )
+                        .join('')
+                    : `<tr><td colspan="6" style="text-align:center; padding:28px; color:var(--text-secondary);">No resources found.</td></tr>`
+                }
               </tbody>
             </table>
           </div>
@@ -285,8 +417,14 @@
       `;
     }
 
-    function renderCategoriesTab() {
-      const categories = S.getData(S.STORAGE_KEYS.CATEGORIES, []);
+    async function renderCategoriesTab() {
+      let categories = [];
+      try {
+        categories = await S.fetchAdminCategories();
+      } catch (err) {
+        UI.showToast((err && err.message) || 'Failed to load categories.', 'error');
+      }
+
       tabContent.innerHTML = `
         <div class="panel-card">
           <div class="panel-header">
@@ -310,13 +448,16 @@
             .map(
               (cat) => `
               <div class="card">
-                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
-                  <span class="badge ${cat.active !== false ? 'badge-success' : 'badge-gray'}">
-                    ${cat.active !== false ? 'Active' : 'Disabled'}
+                <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; gap:8px;">
+                  <span class="badge ${cat.active ? 'badge-success' : 'badge-gray'}">
+                    ${cat.active ? 'Active' : 'Disabled'}
                   </span>
-                  <button type="button" class="btn btn-outline btn-sm" data-toggle-cat="${cat.id}">
-                    ${cat.active !== false ? 'Disable' : 'Enable'}
-                  </button>
+                  <div style="display:flex; gap:6px;">
+                    <button type="button" class="btn btn-outline btn-sm" data-toggle-cat="${cat.id}" data-cat-active="${cat.active}">
+                      ${cat.active ? 'Disable' : 'Enable'}
+                    </button>
+                    <button type="button" class="btn btn-danger btn-sm" data-delete-cat="${cat.id}" data-cat-name="${S.escapeHTML(cat.name)}">Delete</button>
+                  </div>
                 </div>
                 <h3 style="font-size:1.05rem; margin-bottom:6px;">${S.escapeHTML(cat.name)}</h3>
                 <p style="font-size:0.85rem; color:var(--text-secondary);">${S.escapeHTML(cat.description)}</p>
@@ -326,27 +467,30 @@
         </div>
       `;
 
-      document.getElementById('admin-add-cat-form').addEventListener('submit', (e) => {
+      document.getElementById('admin-add-cat-form').addEventListener('submit', async (e) => {
         e.preventDefault();
         const name = document.getElementById('new-cat-name').value.trim();
-        const desc = document.getElementById('new-cat-desc').value.trim();
-        if (!name || !desc) return;
+        const description = document.getElementById('new-cat-desc').value.trim();
+        if (!name || !description) return;
 
-        S.updateData(
-          S.STORAGE_KEYS.CATEGORIES,
-          (list) => [
-            ...(list || []),
-            { id: 'cat_' + Date.now(), name, icon: 'fa-folder', description: desc, active: true }
-          ],
-          []
-        );
-        UI.showToast(`Category "${name}" added.`, 'success');
-        renderCategoriesTab();
+        try {
+          await S.createAdminCategory({ name, description });
+          UI.showToast(`Category "${name}" added.`, 'success');
+          await renderAll();
+        } catch (err) {
+          UI.showToast((err && err.message) || 'Failed to add category.', 'error');
+        }
       });
     }
 
-    function renderReportsTab() {
-      const reports = S.getData(S.STORAGE_KEYS.REPORTS, []);
+    async function renderReportsTab() {
+      let reports = [];
+      try {
+        reports = await S.fetchAdminReports();
+      } catch (err) {
+        UI.showToast((err && err.message) || 'Failed to load reports.', 'error');
+      }
+
       tabContent.innerHTML = `
         <div class="table-card">
           <div class="table-toolbar">
@@ -376,10 +520,11 @@
                           <td><span class="badge ${rep.status === 'Pending' ? 'badge-warning' : 'badge-success'}">${S.escapeHTML(rep.status)}</span></td>
                           <td>
                             <div class="table-actions">
+                              <button type="button" class="btn btn-outline btn-sm" data-view-report="${rep.id}">Details</button>
                               ${
                                 rep.status === 'Pending'
                                   ? `<button type="button" class="btn btn-outline btn-sm" data-dismiss-report="${rep.id}">Dismiss</button>
-                                     <button type="button" class="btn btn-danger btn-sm" data-remove-reported="${rep.id}" data-res-id="${rep.resourceId}">Remove Resource</button>`
+                                     <button type="button" class="btn btn-danger btn-sm" data-remove-reported="${rep.id}">Remove Resource</button>`
                                   : `<span class="text-muted" style="font-size:0.82rem;">Resolved</span>`
                               }
                             </div>
@@ -396,88 +541,355 @@
       `;
     }
 
-    function renderTab() {
-      if (currentTab === 'overview') renderOverview();
-      else if (currentTab === 'students') renderStudentsTab();
-      else if (currentTab === 'resources') renderResourcesTab();
-      else if (currentTab === 'categories') renderCategoriesTab();
-      else if (currentTab === 'reports') renderReportsTab();
+    async function renderAdminsTab() {
+      if (!currentAdminUser || !currentAdminUser.isSuperAdmin) {
+        tabContent.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-icon"><i class="fa-solid fa-lock"></i></div>
+            <h3>Super Admin Access Required</h3>
+            <p>Only the designated Super Admin can manage administrator roles.</p>
+          </div>
+        `;
+        return;
+      }
+
+      let admins = [];
+      let students = [];
+      try {
+        [admins, students] = await Promise.all([
+          S.fetchAdminsList(),
+          S.fetchAdminStudents(''),
+        ]);
+      } catch (err) {
+        UI.showToast((err && err.message) || 'Failed to load admin management data.', 'error');
+      }
+
+      const eligibleStudents = students.filter((s) => s.isActive);
+
+      tabContent.innerHTML = `
+        <div class="table-card" style="margin-bottom:24px;">
+          <div class="table-toolbar">
+            <h2 style="font-size:1.1rem;"><i class="fa-solid fa-user-shield text-red"></i> Current Administrators (${admins.length})</h2>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Joined</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${admins
+                  .map(
+                    (adm) => `
+                  <tr>
+                    <td><strong>${S.escapeHTML(adm.fullName)}</strong></td>
+                    <td>${S.escapeHTML(adm.email)}</td>
+                    <td>
+                      ${
+                        adm.isSuperAdmin
+                          ? '<span class="badge badge-red"><i class="fa-solid fa-crown"></i> Super Admin</span>'
+                          : '<span class="badge badge-dark">Admin</span>'
+                      }
+                    </td>
+                    <td>${S.formatDate(adm.createdAt)}</td>
+                    <td>
+                      ${
+                        adm.isSuperAdmin
+                          ? '<span class="text-muted" style="font-size:0.82rem;">Protected Owner</span>'
+                          : `<button type="button" class="btn btn-danger btn-sm" data-demote-admin="${adm.id}" data-admin-name="${S.escapeHTML(adm.fullName)}">Demote to Student</button>`
+                      }
+                    </td>
+                  </tr>`
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="table-card">
+          <div class="table-toolbar">
+            <h2 style="font-size:1.1rem;"><i class="fa-solid fa-user-plus"></i> Eligible Students for Promotion (${eligibleStudents.length})</h2>
+          </div>
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Student</th>
+                  <th>USN</th>
+                  <th>Email</th>
+                  <th>Department</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${
+                  eligibleStudents.length
+                    ? eligibleStudents
+                        .map(
+                          (st) => `
+                        <tr>
+                          <td><strong>${S.escapeHTML(st.fullName)}</strong></td>
+                          <td class="mono">${S.escapeHTML(st.usn)}</td>
+                          <td>${S.escapeHTML(st.email)}</td>
+                          <td>${S.escapeHTML(st.department)} • Sem ${S.escapeHTML(st.semester)}</td>
+                          <td>
+                            <button type="button" class="btn btn-primary btn-sm" data-promote-student="${st.id}" data-student-name="${S.escapeHTML(st.fullName)}">Promote to Admin</button>
+                          </td>
+                        </tr>`
+                        )
+                        .join('')
+                    : `<tr><td colspan="5" style="text-align:center; padding:24px; color:var(--text-secondary);">No eligible active students found.</td></tr>`
+                }
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
     }
 
-    function renderAll() {
-      updateKPIs();
-      renderTab();
+    async function renderTab() {
+      if (currentTab === 'overview') await renderOverview();
+      else if (currentTab === 'students') await renderStudentsTab();
+      else if (currentTab === 'resources') await renderResourcesTab();
+      else if (currentTab === 'categories') await renderCategoriesTab();
+      else if (currentTab === 'reports') await renderReportsTab();
+      else if (currentTab === 'admins') await renderAdminsTab();
     }
 
-    tabContent.addEventListener('click', (e) => {
+    async function renderAll() {
+      await updateKPIs();
+      await renderTab();
+    }
+
+    tabContent.addEventListener('click', async (e) => {
+      // Student Block / Unblock
+      const blockBtn = e.target.closest('[data-block-student]');
+      if (blockBtn) {
+        const userId = blockBtn.dataset.blockStudent;
+        const name = blockBtn.dataset.studentName || 'this student';
+        UI.confirmDialog({
+          title: 'Block Student Account',
+          message: `Are you sure you want to block "${name}"? They will not be able to sign in or access Peer Portal until unblocked.`,
+          confirmLabel: 'Block Student',
+          confirmClass: 'btn-danger',
+          onConfirm: async () => {
+            try {
+              await S.blockStudent(userId);
+              UI.showToast(`${name} has been blocked.`, 'success');
+              await renderStudentsTab();
+            } catch (err) {
+              UI.showToast((err && err.message) || 'Failed to block student.', 'error');
+            }
+          }
+        });
+        return;
+      }
+
+      const unblockBtn = e.target.closest('[data-unblock-student]');
+      if (unblockBtn) {
+        const userId = unblockBtn.dataset.unblockStudent;
+        const name = unblockBtn.dataset.studentName || 'this student';
+        try {
+          await S.unblockStudent(userId);
+          UI.showToast(`${name} has been unblocked.`, 'success');
+          await renderStudentsTab();
+        } catch (err) {
+          UI.showToast((err && err.message) || 'Failed to unblock student.', 'error');
+        }
+        return;
+      }
+
+      // Resource Moderation Filters & Actions
+      const filterBtn = e.target.closest('[data-res-filter]');
+      if (filterBtn) {
+        resourceStatusFilter = filterBtn.dataset.resFilter;
+        await renderResourcesTab();
+        return;
+      }
+
       const prevBtn = e.target.closest('[data-admin-preview]');
       if (prevBtn) {
         UI.previewResource(prevBtn.dataset.adminPreview);
         return;
       }
 
-      const delBtn = e.target.closest('[data-admin-delete-res]');
-      if (delBtn) {
-        const resId = delBtn.dataset.adminDeleteRes;
+      const approveBtn = e.target.closest('[data-admin-approve-res]');
+      if (approveBtn) {
+        try {
+          await S.approveAdminResource(approveBtn.dataset.adminApproveRes);
+          UI.showToast('Resource approved and published.', 'success');
+          await renderAll();
+        } catch (err) {
+          UI.showToast((err && err.message) || 'Failed to approve resource.', 'error');
+        }
+        return;
+      }
+
+      const rejectBtn = e.target.closest('[data-admin-reject-res]');
+      if (rejectBtn) {
+        const resId = rejectBtn.dataset.adminRejectRes;
         UI.confirmDialog({
-          title: 'Remove Resource',
-          message: 'Delete this resource from the platform permanently?',
-          confirmLabel: 'Delete',
-          onConfirm: () => {
-            S.updateData(S.STORAGE_KEYS.RESOURCES, (list) => (list || []).filter((r) => r.id !== resId), []);
-            UI.showToast('Resource removed by admin.', 'success');
-            renderAll();
+          title: 'Reject Resource',
+          message: 'Mark this resource as Removed so students can no longer access it?',
+          confirmLabel: 'Reject Resource',
+          confirmClass: 'btn-danger',
+          onConfirm: async () => {
+            try {
+              await S.rejectAdminResource(resId);
+              UI.showToast('Resource rejected and removed.', 'success');
+              await renderAll();
+            } catch (err) {
+              UI.showToast((err && err.message) || 'Failed to reject resource.', 'error');
+            }
           }
         });
         return;
       }
 
+      // Categories
       const toggleCat = e.target.closest('[data-toggle-cat]');
       if (toggleCat) {
         const catId = toggleCat.dataset.toggleCat;
-        S.updateData(
-          S.STORAGE_KEYS.CATEGORIES,
-          (list) => (list || []).map((c) => (c.id === catId ? { ...c, active: c.active === false } : c)),
-          []
-        );
-        UI.showToast('Category status updated.', 'success');
-        renderCategoriesTab();
+        const currentlyActive = toggleCat.dataset.catActive === 'true';
+        try {
+          await S.updateAdminCategory(catId, { active: !currentlyActive });
+          UI.showToast('Category status updated.', 'success');
+          await renderCategoriesTab();
+        } catch (err) {
+          UI.showToast((err && err.message) || 'Failed to update category.', 'error');
+        }
+        return;
+      }
+
+      const deleteCat = e.target.closest('[data-delete-cat]');
+      if (deleteCat) {
+        const catId = deleteCat.dataset.deleteCat;
+        const catName = deleteCat.dataset.catName || 'this category';
+        UI.confirmDialog({
+          title: 'Delete Category',
+          message: `Delete category "${catName}"? Categories referenced by existing resources cannot be deleted.`,
+          confirmLabel: 'Delete',
+          confirmClass: 'btn-danger',
+          onConfirm: async () => {
+            try {
+              await S.deleteAdminCategory(catId);
+              UI.showToast('Category deleted.', 'success');
+              await renderAll();
+            } catch (err) {
+              UI.showToast((err && err.message) || 'Failed to delete category.', 'error');
+            }
+          }
+        });
+        return;
+      }
+
+      // Reports
+      const viewRep = e.target.closest('[data-view-report]');
+      if (viewRep) {
+        try {
+          const rep = await S.fetchAdminReportById(viewRep.dataset.viewReport);
+          if (rep) {
+            UI.showToast(
+              `Report #${rep.id}: "${rep.resourceTitle}" — ${rep.reason} (${rep.status})`,
+              'info',
+              5000
+            );
+          }
+        } catch (err) {
+          UI.showToast((err && err.message) || 'Failed to load report details.', 'error');
+        }
         return;
       }
 
       const dismissRep = e.target.closest('[data-dismiss-report]');
       if (dismissRep) {
-        const repId = dismissRep.dataset.dismissReport;
-        S.updateData(
-          S.STORAGE_KEYS.REPORTS,
-          (list) => (list || []).map((r) => (r.id === repId ? { ...r, status: 'Dismissed' } : r)),
-          []
-        );
-        UI.showToast('Report dismissed.', 'info');
-        renderAll();
+        try {
+          await S.resolveAdminReport(dismissRep.dataset.dismissReport, 'Dismissed');
+          UI.showToast('Report dismissed.', 'info');
+          await renderAll();
+        } catch (err) {
+          UI.showToast((err && err.message) || 'Failed to dismiss report.', 'error');
+        }
         return;
       }
 
       const removeRep = e.target.closest('[data-remove-reported]');
       if (removeRep) {
         const repId = removeRep.dataset.removeReported;
-        const resId = removeRep.dataset.resId;
         UI.confirmDialog({
           title: 'Remove Reported Resource',
-          message: 'This will delete the reported resource and mark the report resolved.',
+          message: 'This will mark the reported resource as Removed and resolve the report.',
           confirmLabel: 'Remove Resource',
-          onConfirm: () => {
-            S.updateData(S.STORAGE_KEYS.RESOURCES, (list) => (list || []).filter((r) => r.id !== resId), []);
-            S.updateData(
-              S.STORAGE_KEYS.REPORTS,
-              (list) => (list || []).map((r) => (r.id === repId ? { ...r, status: 'Resolved (Removed)' } : r)),
-              []
-            );
-            UI.showToast('Reported resource removed.', 'success');
-            renderAll();
+          confirmClass: 'btn-danger',
+          onConfirm: async () => {
+            try {
+              await S.resolveAdminReport(repId, 'Resolved (Removed)');
+              UI.showToast('Reported resource removed and report resolved.', 'success');
+              await renderAll();
+            } catch (err) {
+              UI.showToast((err && err.message) || 'Failed to resolve report.', 'error');
+            }
+          }
+        });
+        return;
+      }
+
+      // Super Admin Role Management
+      const promoteBtn = e.target.closest('[data-promote-student]');
+      if (promoteBtn) {
+        const userId = promoteBtn.dataset.promoteStudent;
+        const name = promoteBtn.dataset.studentName || 'this student';
+        UI.confirmDialog({
+          title: 'Promote Student to Admin',
+          message: `Promote "${name}" to Administrator? They will gain normal admin moderation permissions (not Super Admin).`,
+          confirmLabel: 'Promote to Admin',
+          confirmClass: 'btn-primary',
+          onConfirm: async () => {
+            try {
+              await S.promoteToAdmin(userId);
+              UI.showToast(`${name} promoted to Admin.`, 'success');
+              await renderAll();
+            } catch (err) {
+              UI.showToast((err && err.message) || 'Failed to promote student.', 'error');
+            }
+          }
+        });
+        return;
+      }
+
+      const demoteBtn = e.target.closest('[data-demote-admin]');
+      if (demoteBtn) {
+        const userId = demoteBtn.dataset.demoteAdmin;
+        const name = demoteBtn.dataset.adminName || 'this admin';
+        UI.confirmDialog({
+          title: 'Demote Administrator',
+          message: `Demote "${name}" back to a Student account?`,
+          confirmLabel: 'Demote to Student',
+          confirmClass: 'btn-danger',
+          onConfirm: async () => {
+            try {
+              await S.demoteAdmin(userId);
+              UI.showToast(`${name} demoted to Student.`, 'success');
+              await renderAll();
+            } catch (err) {
+              UI.showToast((err && err.message) || 'Failed to demote administrator.', 'error');
+            }
           }
         });
       }
+    });
+
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) {
+        shell.classList.add('hidden');
+      }
+      syncAuthView();
     });
 
     syncAuthView();

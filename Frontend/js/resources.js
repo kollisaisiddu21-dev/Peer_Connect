@@ -10,20 +10,24 @@
   const S = window.PeerPortalStorage;
   const UI = window.PeerPortalUI;
 
-  document.addEventListener('DOMContentLoaded', () => {
-    const user = UI.initAppShell('resources', { allowGuest: true });
+  document.addEventListener('DOMContentLoaded', async () => {
+    const user = await UI.initAppShell('resources', { allowGuest: true });
 
     const guestBanner = document.getElementById('resources-guest-banner');
-    if (!user && guestBanner) {
-      guestBanner.innerHTML = `
-        <div class="demo-banner">
-          <div>
-            <i class="fa-solid fa-circle-info text-red"></i>
-            <strong>Browsing as Guest:</strong> Sign in to bookmark resources, view department-only files, or upload materials.
+    if (!user) {
+      const uploadCta = document.querySelector('.page-header a[href="upload-resource.html"]');
+      if (uploadCta) uploadCta.classList.add('hidden');
+      if (guestBanner) {
+        guestBanner.innerHTML = `
+          <div class="demo-banner">
+            <div>
+              <i class="fa-solid fa-circle-info text-red"></i>
+              <strong>Browsing as Guest:</strong> Sign in to download resources, bookmark materials, or upload files.
+            </div>
+            <a href="login.html?redirect=resources.html" class="btn btn-primary btn-sm">Student Login</a>
           </div>
-          <a href="login.html?redirect=resources.html" class="btn btn-primary btn-sm">Student Login</a>
-        </div>
-      `;
+        `;
+      }
     }
 
     const searchInput = document.getElementById('res-search-input');
@@ -38,19 +42,22 @@
     const gridEl = document.getElementById('resources-grid');
     const countEl = document.getElementById('res-results-count');
 
-    const categories = S.getActiveCategories();
+    let categories = [];
+    let bookmarkedIds = new Set();
+    let searchDebounceTimer = null;
+    let activeRequestToken = 0;
 
-    function populateFilterOptions() {
-      const resources = S.getAllResources();
-      const subjects = Array.from(new Set(resources.map((r) => r.subject).filter(Boolean))).sort();
-
-      subjectSelect.innerHTML = '<option value="">All Subjects</option>' +
-        subjects.map((sub) => `<option value="${S.escapeHTML(sub)}">${S.escapeHTML(sub)}</option>`).join('');
-
-      typeSelect.innerHTML = '<option value="">All Types</option>' +
-        categories.map((cat) => `<option value="${S.escapeHTML(cat.name)}">${S.escapeHTML(cat.name)}</option>`).join('');
-
-      renderCategoryPills();
+    async function loadUserBookmarkIds() {
+      if (!user || user.role !== 'student') {
+        bookmarkedIds = new Set();
+        return;
+      }
+      try {
+        const list = await S.fetchBookmarks();
+        bookmarkedIds = new Set(list.map((b) => String(b.resourceId ?? b.id)));
+      } catch {
+        bookmarkedIds = new Set();
+      }
     }
 
     function renderCategoryPills() {
@@ -70,72 +77,85 @@
       `;
     }
 
-    // Apply URL query params (?category=... or ?q=...)
-    populateFilterOptions();
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('category')) {
-      typeSelect.value = params.get('category');
+    function populateSubjectOptions(resources) {
+      const currentSubj = subjectSelect.value;
+      const subjects = Array.from(
+        new Set((resources || []).map((r) => r.subject).filter(Boolean))
+      ).sort();
+
+      subjectSelect.innerHTML =
+        '<option value="">All Subjects</option>' +
+        subjects
+          .map((sub) => `<option value="${S.escapeHTML(sub)}">${S.escapeHTML(sub)}</option>`)
+          .join('');
+
+      if (currentSubj && subjects.includes(currentSubj)) {
+        subjectSelect.value = currentSubj;
+      }
+    }
+
+    async function loadCategories() {
+      try {
+        categories = await S.fetchCategories();
+      } catch (err) {
+        categories = [];
+        UI.showToast((err && err.message) || 'Failed to load resource categories.', 'error');
+      }
+
+      typeSelect.innerHTML =
+        '<option value="">All Types</option>' +
+        categories
+          .map((cat) => `<option value="${S.escapeHTML(cat.name)}">${S.escapeHTML(cat.name)}</option>`)
+          .join('');
+
       renderCategoryPills();
     }
-    if (params.get('q')) {
-      searchInput.value = params.get('q');
-    }
 
-    function getVisibleResources() {
-      const all = S.getAllResources();
-      return all.filter((r) => {
-        if (r.status === 'Removed') return false;
-        if (r.visibility === 'Private') {
-          return user && r.uploadedById === user.id;
-        }
-        if (r.visibility === 'Department Only') {
-          if (!user) return false;
-          return user.department === r.department || r.uploadedById === user.id;
-        }
-        return true;
-      });
-    }
+    async function renderResources(options = {}) {
+      const requestToken = ++activeRequestToken;
 
-    function renderResources() {
-      const q = searchInput.value.trim().toLowerCase();
-      const dept = deptSelect.value;
-      const sem = semSelect.value;
-      const subj = subjectSelect.value;
-      const cat = typeSelect.value;
-      const days = Number(dateSelect.value) || 0;
-      const sort = sortSelect.value;
+      gridEl.innerHTML = `
+        <div class="empty-state" style="grid-column: 1 / -1;">
+          <div class="empty-state-icon"><i class="fa-solid fa-spinner fa-spin"></i></div>
+          <h3>Loading Academic Resources...</h3>
+          <p>Fetching materials from the Peer Portal library.</p>
+        </div>
+      `;
 
-      const now = Date.now();
-      let list = getVisibleResources().filter((r) => {
-        if (q) {
-          const haystack = [
-            r.title,
-            r.subject,
-            r.description,
-            r.uploadedByName,
-            ...(r.keywords || [])
-          ]
-            .join(' ')
-            .toLowerCase();
-          if (!haystack.includes(q)) return false;
-        }
-        if (dept && r.department !== dept) return false;
-        if (sem && String(r.semester) !== String(sem)) return false;
-        if (subj && r.subject !== subj) return false;
-        if (cat && r.category !== cat) return false;
-        if (days > 0) {
-          const uploadTs = new Date(r.uploadDate).getTime();
-          const diffDays = (now - uploadTs) / (1000 * 60 * 60 * 24);
-          if (diffDays > days) return false;
-        }
-        return true;
-      });
+      const filters = {
+        q: searchInput.value.trim(),
+        department: deptSelect.value,
+        semester: semSelect.value,
+        subject: subjectSelect.value,
+        category: typeSelect.value,
+        days: dateSelect.value,
+        sort: sortSelect.value,
+      };
 
-      list.sort((a, b) => {
-        if (sort === 'oldest') return new Date(a.uploadDate) - new Date(b.uploadDate);
-        if (sort === 'popular') return (b.downloads || 0) - (a.downloads || 0);
-        return new Date(b.uploadDate) - new Date(a.uploadDate);
-      });
+      let list = [];
+      try {
+        list = await S.fetchResources(filters);
+      } catch (err) {
+        if (requestToken !== activeRequestToken) return;
+        countEl.textContent = 'Showing 0 resources';
+        gridEl.innerHTML = `
+          <div class="empty-state" style="grid-column: 1 / -1;">
+            <div class="empty-state-icon"><i class="fa-solid fa-circle-exclamation"></i></div>
+            <h3>Unable to Load Resources</h3>
+            <p>${S.escapeHTML((err && err.message) || 'Please check your connection and try again.')}</p>
+            <button type="button" class="btn btn-primary btn-sm" id="res-retry-btn">Retry</button>
+          </div>
+        `;
+        const retryBtn = document.getElementById('res-retry-btn');
+        if (retryBtn) retryBtn.addEventListener('click', () => renderResources());
+        return;
+      }
+
+      if (requestToken !== activeRequestToken) return;
+
+      if (options.populateSubjects) {
+        populateSubjectOptions(list);
+      }
 
       countEl.textContent = `Showing ${list.length} resource${list.length === 1 ? '' : 's'}`;
 
@@ -155,7 +175,7 @@
 
       gridEl.innerHTML = list
         .map((res) => {
-          const bookmarked = user ? S.isBookmarked(res.id, user.id) : false;
+          const bookmarked = user ? bookmarkedIds.has(String(res.id)) : false;
           return `
             <article class="resource-card">
               <div class="resource-card-top">
@@ -163,9 +183,13 @@
                   <span class="file-type-badge"><i class="fa-solid fa-file"></i> ${S.escapeHTML(res.fileType)}</span>
                   <span class="badge badge-dark">${S.escapeHTML(res.category)}</span>
                 </div>
-                <button type="button" class="bookmark-btn ${bookmarked ? 'bookmarked' : ''}" data-bookmark-id="${res.id}" title="${bookmarked ? 'Remove Bookmark' : 'Save Bookmark'}" aria-label="${bookmarked ? 'Remove bookmark' : 'Bookmark resource'}">
-                  <i class="${bookmarked ? 'fa-solid' : 'fa-regular'} fa-bookmark"></i>
-                </button>
+                ${
+                  user
+                    ? `<button type="button" class="bookmark-btn ${bookmarked ? 'bookmarked' : ''}" data-bookmark-id="${res.id}" title="${bookmarked ? 'Remove Bookmark' : 'Save Bookmark'}" aria-label="${bookmarked ? 'Remove bookmark' : 'Bookmark resource'}">
+                         <i class="${bookmarked ? 'fa-solid' : 'fa-regular'} fa-bookmark"></i>
+                       </button>`
+                    : ''
+                }
               </div>
 
               <div>
@@ -189,9 +213,15 @@
                 <button type="button" class="btn btn-outline btn-sm" data-preview-id="${res.id}">
                   <i class="fa-regular fa-eye"></i> Preview
                 </button>
-                <button type="button" class="btn btn-primary btn-sm" data-download-id="${res.id}">
-                  <i class="fa-solid fa-download"></i> Download
-                </button>
+                ${
+                  user
+                    ? `<button type="button" class="btn btn-primary btn-sm" data-download-id="${res.id}">
+                         <i class="fa-solid fa-download"></i> Download
+                       </button>`
+                    : `<a href="login.html?redirect=resources.html" class="btn btn-primary btn-sm">
+                         <i class="fa-solid fa-lock"></i> Login to Download
+                       </a>`
+                }
               </div>
             </article>
           `;
@@ -208,12 +238,19 @@
       dateSelect.value = '';
       sortSelect.value = 'newest';
       renderCategoryPills();
-      renderResources();
+      renderResources({ populateSubjects: true });
     }
 
-    [searchInput, deptSelect, semSelect, subjectSelect, dateSelect, sortSelect].forEach((el) => {
-      el.addEventListener('input', renderResources);
-      el.addEventListener('change', renderResources);
+    // Debounce search input to avoid duplicate API requests on every keystroke
+    searchInput.addEventListener('input', () => {
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => {
+        renderResources();
+      }, 250);
+    });
+
+    [deptSelect, semSelect, subjectSelect, dateSelect, sortSelect].forEach((el) => {
+      el.addEventListener('change', () => renderResources());
     });
 
     typeSelect.addEventListener('change', () => {
@@ -231,7 +268,7 @@
 
     resetBtn.addEventListener('click', resetFilters);
 
-    gridEl.addEventListener('click', (e) => {
+    gridEl.addEventListener('click', async (e) => {
       const previewBtn = e.target.closest('[data-preview-id]');
       if (previewBtn) {
         UI.previewResource(previewBtn.dataset.previewId);
@@ -248,15 +285,57 @@
       if (bmBtn) {
         if (!user) {
           UI.showToast('Please log in to bookmark resources.', 'warning');
+          setTimeout(() => {
+            window.location.href = 'login.html?redirect=resources.html';
+          }, 450);
           return;
         }
-        const res = S.toggleBookmark(bmBtn.dataset.bookmarkId, user.id);
-        UI.showToast(res.added ? 'Resource saved to your bookmarks.' : 'Removed from bookmarks.', 'success');
-        renderResources();
+        if (bmBtn.dataset.loading === 'true') return;
+
+        const resId = String(bmBtn.dataset.bookmarkId);
+        const wasBookmarked = bookmarkedIds.has(resId);
+        bmBtn.dataset.loading = 'true';
+        bmBtn.disabled = true;
+
+        try {
+          if (wasBookmarked) {
+            await S.removeBookmark(resId);
+            bookmarkedIds.delete(resId);
+            bmBtn.classList.remove('bookmarked');
+            bmBtn.title = 'Save Bookmark';
+            bmBtn.setAttribute('aria-label', 'Bookmark resource');
+            bmBtn.innerHTML = '<i class="fa-regular fa-bookmark"></i>';
+            UI.showToast('Removed from bookmarks.', 'info');
+          } else {
+            await S.addBookmark(resId);
+            bookmarkedIds.add(resId);
+            bmBtn.classList.add('bookmarked');
+            bmBtn.title = 'Remove Bookmark';
+            bmBtn.setAttribute('aria-label', 'Remove bookmark');
+            bmBtn.innerHTML = '<i class="fa-solid fa-bookmark"></i>';
+            UI.showToast('Resource saved to your bookmarks.', 'success');
+          }
+        } catch (err) {
+          UI.showToast((err && err.message) || 'Failed to update bookmark.', 'error');
+        } finally {
+          delete bmBtn.dataset.loading;
+          bmBtn.disabled = false;
+        }
       }
     });
 
-    document.addEventListener('pp:resources-updated', renderResources);
-    renderResources();
+    document.addEventListener('pp:resources-updated', () => renderResources());
+
+    await Promise.all([loadCategories(), loadUserBookmarkIds()]);
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('category')) {
+      typeSelect.value = params.get('category');
+      renderCategoryPills();
+    }
+    if (params.get('q')) {
+      searchInput.value = params.get('q');
+    }
+
+    await renderResources({ populateSubjects: true });
   });
 })();

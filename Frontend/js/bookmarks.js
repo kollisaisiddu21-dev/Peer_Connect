@@ -10,16 +10,39 @@
   const S = window.PeerPortalStorage;
   const UI = window.PeerPortalUI;
 
-  document.addEventListener('DOMContentLoaded', () => {
-    const user = UI.initAppShell('bookmarks');
+  document.addEventListener('DOMContentLoaded', async () => {
+    const user = await UI.initAppShell('bookmarks');
     if (!user) return;
 
     const gridEl = document.getElementById('bookmarks-grid');
     const countLabel = document.getElementById('bm-count-label');
 
-    function renderBookmarks() {
-      const ids = S.getUserBookmarks(user.id);
-      const resources = S.getAllResources().filter((r) => ids.includes(r.id) && r.status !== 'Removed');
+    async function renderBookmarks() {
+      gridEl.innerHTML = `
+        <div class="empty-state" style="grid-column: 1 / -1;">
+          <div class="empty-state-icon"><i class="fa-solid fa-spinner fa-spin"></i></div>
+          <h3>Loading Bookmarks...</h3>
+          <p>Fetching your saved academic resources from the server.</p>
+        </div>
+      `;
+
+      let resources = [];
+      try {
+        resources = await S.fetchBookmarks();
+      } catch (err) {
+        countLabel.textContent = '0 saved resources';
+        gridEl.innerHTML = `
+          <div class="empty-state" style="grid-column: 1 / -1;">
+            <div class="empty-state-icon"><i class="fa-solid fa-circle-exclamation"></i></div>
+            <h3>Unable to Load Bookmarks</h3>
+            <p>${S.escapeHTML((err && err.message) || 'Please try again.')}</p>
+            <button type="button" class="btn btn-primary btn-sm" id="bm-retry-btn">Retry</button>
+          </div>
+        `;
+        const retryBtn = document.getElementById('bm-retry-btn');
+        if (retryBtn) retryBtn.addEventListener('click', renderBookmarks);
+        return;
+      }
 
       countLabel.textContent = `${resources.length} saved resource${resources.length === 1 ? '' : 's'}`;
 
@@ -78,7 +101,7 @@
         .join('');
     }
 
-    gridEl.addEventListener('click', (e) => {
+    gridEl.addEventListener('click', async (e) => {
       const prevBtn = e.target.closest('[data-preview-id]');
       if (prevBtn) {
         UI.previewResource(prevBtn.dataset.previewId);
@@ -93,13 +116,20 @@
 
       const rmBtn = e.target.closest('[data-remove-bm]');
       if (rmBtn) {
-        S.toggleBookmark(rmBtn.dataset.removeBm, user.id);
-        UI.showToast('Bookmark removed.', 'info');
-        renderBookmarks();
+        if (rmBtn.disabled) return;
+        rmBtn.disabled = true;
+        try {
+          await S.removeBookmark(rmBtn.dataset.removeBm);
+          UI.showToast('Bookmark removed.', 'info');
+          await renderBookmarks();
+        } catch (err) {
+          UI.showToast((err && err.message) || 'Failed to remove bookmark.', 'error');
+          rmBtn.disabled = false;
+        }
       }
     });
 
     document.addEventListener('pp:resources-updated', renderBookmarks);
-    renderBookmarks();
+    await renderBookmarks();
   });
 })();

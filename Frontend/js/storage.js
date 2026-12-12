@@ -1,17 +1,9 @@
 /**
  * ============================================================================
- * PEER PORTAL — STORAGE & DATA LAYER (storage.js)
+ * PEER PORTAL — API CLIENT & DATA LAYER (storage.js)
  * ============================================================================
- * Uses browser localStorage for structured metadata demonstration and
- * IndexedDB (FileVault) for storing binary uploaded files (PDF/DOC/PPT).
- *
- * IMPORTANT SECURITY NOTICE:
- * Client-side localStorage authentication and session handling are strictly
- * for frontend academic project demonstration. They do NOT provide
- * production-level security.
- *
- * Future Node.js + Express.js + MySQL Integration Points are defined in
- * API_INTEGRATION_CONFIG below so each helper can be swapped with fetch().
+ * Centralizes backend REST API communication (HTTP-only cookie auth),
+ * USN formatting/validation, peer match scoring, and UI formatting utilities.
  * ============================================================================
  */
 
@@ -19,18 +11,6 @@
   'use strict';
 
   const STORAGE_KEYS = {
-    INITIALIZED: 'pp_initialized_v1',
-    USN_MIGRATED_V2: 'pp_usn_migrated_v2',
-    STUDENTS: 'pp_students',
-    SESSION: 'pp_session',
-    ADMIN_SESSION: 'pp_admin_session',
-    RESOURCES: 'pp_resources',
-    BOOKMARKS: 'pp_bookmarks', // Map of { [studentId]: [resourceId, ...] }
-    CONNECTIONS: 'pp_connections', // Array of { id, fromId, toId, status, createdAt }
-    NOTIFICATIONS: 'pp_notifications', // Map of { [studentId]: [{ id, text, type, read, createdAt, link }] }
-    ACTIVITIES: 'pp_activities', // Map of { [studentId]: [{ id, text, icon, createdAt }] }
-    CATEGORIES: 'pp_categories',
-    REPORTS: 'pp_reports',
     USN_CONFIG: 'pp_usn_config'
   };
 
@@ -42,14 +22,21 @@
    * Always store USN as VARCHAR/string (never numeric) to preserve leading
    * zeros and alphabetic college/branch identifiers (e.g., '01FE25BCS402').
    */
+  const API_HOST =
+    global.location && global.location.hostname === '127.0.0.1'
+      ? 'http://127.0.0.1:5000'
+      : 'http://localhost:5000';
+
   const API_INTEGRATION_CONFIG = {
-    baseUrl: '/api/v1',
+    baseUrl: `${API_HOST}/api/v1`,
     mysqlSchemaNotes: {
       studentsUsnColumn: 'usn VARCHAR(20) NOT NULL UNIQUE'
     },
     endpoints: {
       login: 'POST /api/v1/auth/login',
       register: 'POST /api/v1/auth/register',
+      logout: 'POST /api/v1/auth/logout',
+      me: 'GET /api/v1/auth/me',
       students: 'GET /api/v1/students',
       studentProfile: 'PUT /api/v1/students/:id',
       resources: 'GET /api/v1/resources',
@@ -60,19 +47,70 @@
     }
   };
 
+  /**
+   * Reusable async HTTP client for Peer Portal REST APIs.
+   * Uses HTTP-only cookie authentication via `credentials: 'include'`.
+   */
+  async function apiRequest(endpoint, options = {}) {
+    const url = endpoint.startsWith('http')
+      ? endpoint
+      : `${API_INTEGRATION_CONFIG.baseUrl}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+
+    const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+    const headers = { ...(options.headers || {}) };
+
+    let body = options.body;
+    if (body !== undefined && !isFormData) {
+      if (!headers['Content-Type']) {
+        headers['Content-Type'] = 'application/json';
+      }
+      if (typeof body !== 'string') {
+        body = JSON.stringify(body);
+      }
+    }
+
+    let response;
+    try {
+      response = await fetch(url, {
+        ...options,
+        headers,
+        body,
+        credentials: 'include'
+      });
+    } catch (networkErr) {
+      const err = new Error(
+        `Unable to reach the backend server (${API_INTEGRATION_CONFIG.baseUrl}). Ensure the backend is running on port 5000.`
+      );
+      err.isNetworkError = true;
+      err.cause = networkErr;
+      throw err;
+    }
+
+    let data = null;
+    const contentType = response.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
+    }
+
+    if (!response.ok) {
+      const error = new Error(
+        (data && data.message) || `Request failed with status ${response.status}`
+      );
+      error.status = response.status;
+      error.data = data;
+      throw error;
+    }
+
+    return data;
+  }
+
   /* --------------------------------------------------------------------------
      Core Reusable localStorage Primitives
      -------------------------------------------------------------------------- */
-
-  function saveData(key, value) {
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-      return true;
-    } catch (err) {
-      console.error('[PeerPortal Storage] saveData failed:', key, err);
-      return false;
-    }
-  }
 
   function getData(key, fallback = null) {
     try {
@@ -84,840 +122,6 @@
       return fallback;
     }
   }
-
-  function updateData(key, updater, fallback = null) {
-    const current = getData(key, fallback);
-    const updated = updater(current);
-    saveData(key, updated);
-    return updated;
-  }
-
-  function deleteData(key) {
-    try {
-      localStorage.removeItem(key);
-      return true;
-    } catch (err) {
-      console.error('[PeerPortal Storage] deleteData failed:', key, err);
-      return false;
-    }
-  }
-
-  /* --------------------------------------------------------------------------
-     IndexedDB FileVault for Real Uploaded File Storage
-     -------------------------------------------------------------------------- */
-  const FileVault = {
-    dbName: 'PeerPortalFileVault',
-    storeName: 'files',
-    version: 1,
-
-    open() {
-      return new Promise((resolve, reject) => {
-        if (!('indexedDB' in global)) {
-          reject(new Error('IndexedDB is not supported in this browser.'));
-          return;
-        }
-        const request = indexedDB.open(this.dbName, this.version);
-        request.onupgradeneeded = (event) => {
-          const db = event.target.result;
-          if (!db.objectStoreNames.contains(this.storeName)) {
-            db.createObjectStore(this.storeName, { keyPath: 'id' });
-          }
-        };
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-    },
-
-    async saveFileBlob(id, file) {
-      const db = await this.open();
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(this.storeName, 'readwrite');
-        const store = tx.objectStore(this.storeName);
-        store.put({
-          id,
-          name: file.name,
-          type: file.type,
-          size: file.size,
-          blob: file
-        });
-        tx.oncomplete = () => resolve(true);
-        tx.onerror = () => reject(tx.error);
-      });
-    },
-
-    async getFileBlob(id) {
-      const db = await this.open();
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(this.storeName, 'readonly');
-        const store = tx.objectStore(this.storeName);
-        const req = store.get(id);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => reject(req.error);
-      });
-    },
-
-    async deleteFileBlob(id) {
-      const db = await this.open();
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(this.storeName, 'readwrite');
-        const store = tx.objectStore(this.storeName);
-        store.delete(id);
-        tx.oncomplete = () => resolve(true);
-        tx.onerror = () => reject(tx.error);
-      });
-    }
-  };
-
-  /* --------------------------------------------------------------------------
-     Seed Demonstration Data (14 Students, 12+ Resources, Categories, Reports)
-     -------------------------------------------------------------------------- */
-  const DEFAULT_CATEGORIES = [
-    {
-      id: 'cat_notes',
-      name: 'Study Notes',
-      icon: 'fa-book-open',
-      description: 'Structured lecture notes, unit summaries, and revision sheets shared by toppers and peers.',
-      active: true
-    },
-    {
-      id: 'cat_tutorials',
-      name: 'Tutorials',
-      icon: 'fa-chalkboard-user',
-      description: 'Step-by-step walkthroughs, coding guides, and concept deep-dives for practical mastery.',
-      active: true
-    },
-    {
-      id: 'cat_pyq',
-      name: 'Previous Year Question Papers',
-      icon: 'fa-file-circle-question',
-      description: 'Semester exam papers, internal assessment archives, and solved question banks.',
-      active: true
-    },
-    {
-      id: 'cat_labs',
-      name: 'Lab Manuals',
-      icon: 'fa-flask',
-      description: 'Verified laboratory experiments, circuit diagrams, code listings, and viva preparation.',
-      active: true
-    },
-    {
-      id: 'cat_assignments',
-      name: 'Assignments',
-      icon: 'fa-clipboard-check',
-      description: 'Reference assignment formats, problem sets, and collaborative solution approaches.',
-      active: true
-    },
-    {
-      id: 'cat_reference',
-      name: 'Reference Materials',
-      icon: 'fa-layer-group',
-      description: 'Curated cheat sheets, syllabus blueprints, project templates, and textbook guides.',
-      active: true
-    }
-  ];
-
-  const SEED_STUDENTS = [
-    {
-      id: 'stu_1',
-      fullName: 'Aarav Sharma',
-      usn: '01FE25BCS402',
-      email: 'aarav@peerportal.edu',
-      password: 'Student@123',
-      college: 'RV Institute of Technology',
-      department: 'CSE',
-      semester: '5',
-      academicYear: '3rd Year',
-      programmingLanguages: ['C++', 'Python', 'JavaScript'],
-      technicalSkills: ['Data Structures and Algorithms', 'MySQL', 'HTML', 'CSS', 'Node.js'],
-      interests: ['Competitive Programming', 'Web Development', 'System Design'],
-      learningGoals: 'Build scalable full-stack web apps and solve 400+ DSA problems before placements.',
-      about: 'Third-year CSE student passionate about backend systems, algorithms, and mentoring juniors in C++ and web technologies.',
-      avatar: '',
-      projects: [
-        {
-          title: 'Campus Event Hub',
-          description: 'Role-based college event registration tracker built with Node.js and MySQL.',
-          tech: 'JavaScript, Node.js, MySQL'
-        },
-        {
-          title: 'Graph Algorithm Visualizer',
-          description: 'Interactive BFS, DFS, and Dijkstra pathfinding visual tool for DSA revision.',
-          tech: 'HTML, CSS, JavaScript'
-        }
-      ],
-      joinedAt: '2026-08-12'
-    },
-    {
-      id: 'stu_2',
-      fullName: 'Ananya Nair',
-      usn: '01FE25BCS401',
-      email: 'ananya.nair@peerportal.edu',
-      password: 'Student@123',
-      college: 'RV Institute of Technology',
-      department: 'CSE',
-      semester: '5',
-      academicYear: '3rd Year',
-      programmingLanguages: ['C++', 'Python', 'JavaScript'],
-      technicalSkills: ['Data Structures and Algorithms', 'React', 'MySQL', 'CSS'],
-      interests: ['Web Development', 'Competitive Programming', 'UI/UX Design'],
-      learningGoals: 'Master full-stack React + Node architecture and participate in national hackathons.',
-      about: 'Frontend enthusiast who loves crafting clean developer tools and practicing weekly coding contests.',
-      avatar: '',
-      projects: [
-        {
-          title: 'CodePair Study Room',
-          description: 'Collaborative problem-solving checklist for peer mock interviews.',
-          tech: 'HTML, CSS, JavaScript'
-        }
-      ],
-      joinedAt: '2026-08-15'
-    },
-    {
-      id: 'stu_3',
-      fullName: 'Rohan Kulkarni',
-      usn: '01FE24BIS105',
-      email: 'rohan.k@peerportal.edu',
-      password: 'Student@123',
-      college: 'RV Institute of Technology',
-      department: 'ISE',
-      semester: '5',
-      academicYear: '3rd Year',
-      programmingLanguages: ['Python', 'Java', 'C++'],
-      technicalSkills: ['Machine Learning', 'Data Structures and Algorithms', 'MySQL', 'MongoDB'],
-      interests: ['Artificial Intelligence', 'Competitive Programming', 'Data Science'],
-      learningGoals: 'Publish an undergraduate research paper in NLP and strengthen system design skills.',
-      about: 'Information Science student exploring applied machine learning and efficient database indexing.',
-      avatar: '',
-      projects: [
-        {
-          title: 'Lecture Summarizer CLI',
-          description: 'Extractive notes condensation tool for PDF handouts.',
-          tech: 'Python, NLP'
-        }
-      ],
-      joinedAt: '2026-08-19'
-    },
-    {
-      id: 'stu_4',
-      fullName: 'Meera Krishnan',
-      usn: '01FE25BEC210',
-      email: 'meera.k@peerportal.edu',
-      password: 'Student@123',
-      college: 'RV Institute of Technology',
-      department: 'ECE',
-      semester: '5',
-      academicYear: '3rd Year',
-      programmingLanguages: ['C', 'C++', 'Python'],
-      technicalSkills: ['Embedded Systems', 'Verilog', 'IoT', 'Linux'],
-      interests: ['Robotics', 'Embedded Firmware', 'Signal Processing'],
-      learningGoals: 'Design an autonomous line-following rover using STM32 microcontrollers and RTOS.',
-      about: 'Electronics and Communication student bridging hardware prototyping with clean C/C++ firmware.',
-      avatar: '',
-      projects: [
-        {
-          title: 'Smart Lab Energy Monitor',
-          description: 'ESP32 sensor node logging lab bench power consumption.',
-          tech: 'C, IoT, MQTT'
-        }
-      ],
-      joinedAt: '2026-08-22'
-    },
-    {
-      id: 'stu_5',
-      fullName: 'Vikramaditya Rao',
-      usn: '01FE23BCS088',
-      email: 'vikram.rao@peerportal.edu',
-      password: 'Student@123',
-      college: 'RV Institute of Technology',
-      department: 'CSE',
-      semester: '7',
-      academicYear: '4th Year',
-      programmingLanguages: ['Java', 'Python', 'JavaScript'],
-      technicalSkills: ['Node.js', 'MySQL', 'Docker', 'Data Structures and Algorithms', 'System Design'],
-      interests: ['System Design', 'Cloud Computing', 'Web Development'],
-      learningGoals: 'Mentor junior batches in DBMS and prepare for distributed systems interviews.',
-      about: 'Final-year CSE student sharing placement prep notes, OS summaries, and backend tutorials.',
-      avatar: '',
-      projects: [
-        {
-          title: 'Distributed Task Queue',
-          description: 'Lightweight worker queue implementation with retry backoff.',
-          tech: 'Node.js, Redis, MySQL'
-        }
-      ],
-      joinedAt: '2026-08-05'
-    },
-    {
-      id: 'stu_6',
-      fullName: 'Sneha Deshmukh',
-      usn: '01FE25BAI012',
-      email: 'sneha.d@peerportal.edu',
-      password: 'Student@123',
-      college: 'RV Institute of Technology',
-      department: 'AIML',
-      semester: '3',
-      academicYear: '2nd Year',
-      programmingLanguages: ['Python', 'C'],
-      technicalSkills: ['Machine Learning', 'HTML', 'CSS', 'Data Structures and Algorithms'],
-      interests: ['Artificial Intelligence', 'Data Science', 'Web Development'],
-      learningGoals: 'Understand linear algebra foundations for ML and build interactive data dashboards.',
-      about: 'Second-year AI & ML student eager to collaborate on beginner-friendly Kaggle datasets and web visualizations.',
-      avatar: '',
-      projects: [
-        {
-          title: 'Student Grade Predictor',
-          description: 'Regression model exploring study habits and attendance impact.',
-          tech: 'Python, Scikit-Learn'
-        }
-      ],
-      joinedAt: '2026-09-01'
-    },
-    {
-      id: 'stu_7',
-      fullName: 'Karthik Reddy',
-      usn: '01FE24BIS029',
-      email: 'karthik.r@peerportal.edu',
-      password: 'Student@123',
-      college: 'RV Institute of Technology',
-      department: 'ISE',
-      semester: '5',
-      academicYear: '3rd Year',
-      programmingLanguages: ['JavaScript', 'Python', 'Java'],
-      technicalSkills: ['HTML', 'CSS', 'React', 'Node.js', 'MongoDB'],
-      interests: ['Web Development', 'Open Source', 'Product Design'],
-      learningGoals: 'Contribute to two major open-source developer tools and build accessible web apps.',
-      about: 'Full-stack builder focused on clean UI architecture, REST APIs, and student productivity tools.',
-      avatar: '',
-      projects: [
-        {
-          title: 'OpenSyllabus Tracker',
-          description: 'Interactive semester syllabus progress tracker for VTU subjects.',
-          tech: 'HTML, CSS, JavaScript'
-        }
-      ],
-      joinedAt: '2026-09-04'
-    },
-    {
-      id: 'stu_8',
-      fullName: 'Divya Menon',
-      usn: '01FE25BEC044',
-      email: 'divya.m@peerportal.edu',
-      password: 'Student@123',
-      college: 'RV Institute of Technology',
-      department: 'ECE',
-      semester: '5',
-      academicYear: '3rd Year',
-      programmingLanguages: ['Python', 'C', 'MATLAB'],
-      technicalSkills: ['MATLAB', 'Signal Processing', 'Machine Learning', 'CSS'],
-      interests: ['Signal Processing', 'Artificial Intelligence', 'Embedded Firmware'],
-      learningGoals: 'Apply deep learning to biomedical ECG signal classification.',
-      about: 'ECE undergraduate interested in DSP algorithms, MATLAB simulations, and Python scientific computing.',
-      avatar: '',
-      projects: [
-        {
-          title: 'Noise Filter Bench',
-          description: 'FIR/IIR digital filter comparison notebook.',
-          tech: 'MATLAB, Python'
-        }
-      ],
-      joinedAt: '2026-09-07'
-    },
-    {
-      id: 'stu_9',
-      fullName: 'Siddharth Verma',
-      usn: '01FE25BCS067',
-      email: 'siddharth.v@peerportal.edu',
-      password: 'Student@123',
-      college: 'RV Institute of Technology',
-      department: 'CSE',
-      semester: '3',
-      academicYear: '2nd Year',
-      programmingLanguages: ['C', 'C++', 'Java'],
-      technicalSkills: ['Data Structures and Algorithms', 'Git', 'Linux'],
-      interests: ['Competitive Programming', 'Cybersecurity', 'Open Source'],
-      learningGoals: 'Reach specialist rating in competitive programming and learn Linux kernel internals.',
-      about: 'Second-year programmer who loves C++, bitwise tricks, and helping peers debug pointer issues.',
-      avatar: '',
-      projects: [
-        {
-          title: 'Mini Shell in C',
-          description: 'POSIX process launcher supporting pipes and redirection.',
-          tech: 'C, Linux'
-        }
-      ],
-      joinedAt: '2026-09-10'
-    },
-    {
-      id: 'stu_10',
-      fullName: 'Priya Iyer',
-      usn: '01FE23BME019',
-      email: 'priya.iyer@peerportal.edu',
-      password: 'Student@123',
-      college: 'RV Institute of Technology',
-      department: 'ME',
-      semester: '7',
-      academicYear: '4th Year',
-      programmingLanguages: ['Python', 'MATLAB'],
-      technicalSkills: ['CAD', 'SolidWorks', 'Python', 'Finite Element Analysis'],
-      interests: ['Robotics', 'CAD Automation', 'Renewable Energy'],
-      learningGoals: 'Automate parametric CAD assemblies using Python scripting and simulation workflows.',
-      about: 'Mechanical engineering senior sharing thermodynamics notes, SolidWorks tutorials, and robotics mechanics.',
-      avatar: '',
-      projects: [
-        {
-          title: 'Solar Tracker Linkage',
-          description: 'Dual-axis kinematic mechanism modeled in SolidWorks.',
-          tech: 'SolidWorks, MATLAB'
-        }
-      ],
-      joinedAt: '2026-09-12'
-    },
-    {
-      id: 'stu_11',
-      fullName: 'Arjun Malhotra',
-      usn: '01FE24BAI035',
-      email: 'arjun.m@peerportal.edu',
-      password: 'Student@123',
-      college: 'RV Institute of Technology',
-      department: 'AIML',
-      semester: '5',
-      academicYear: '3rd Year',
-      programmingLanguages: ['Python', 'C++', 'JavaScript'],
-      technicalSkills: ['Machine Learning', 'MySQL', 'Data Structures and Algorithms', 'React'],
-      interests: ['Artificial Intelligence', 'Web Development', 'Data Science'],
-      learningGoals: 'Deploy computer vision models inside fast web applications.',
-      about: 'AIML student combining PyTorch experiments with modern browser interfaces.',
-      avatar: '',
-      projects: [
-        {
-          title: 'Handwritten Formula OCR',
-          description: 'CNN classifier converting whiteboard math snapshots to LaTeX.',
-          tech: 'Python, PyTorch'
-        }
-      ],
-      joinedAt: '2026-09-15'
-    },
-    {
-      id: 'stu_12',
-      fullName: 'Neha Choudhary',
-      usn: '01FE25BIS052',
-      email: 'neha.c@peerportal.edu',
-      password: 'Student@123',
-      college: 'RV Institute of Technology',
-      department: 'ISE',
-      semester: '3',
-      academicYear: '2nd Year',
-      programmingLanguages: ['Java', 'JavaScript', 'Python'],
-      technicalSkills: ['HTML', 'CSS', 'JavaScript', 'MySQL'],
-      interests: ['Web Development', 'UI/UX Design', 'Cloud Computing'],
-      learningGoals: 'Design clean database schemas and responsive web interfaces for college clubs.',
-      about: 'ISE sophomore passionate about semantic HTML, CSS Grid layouts, and relational database design.',
-      avatar: '',
-      projects: [
-        {
-          title: 'Library Seat Finder',
-          description: 'Static interactive floor map for campus reading rooms.',
-          tech: 'HTML, CSS, JavaScript'
-        }
-      ],
-      joinedAt: '2026-09-18'
-    },
-    {
-      id: 'stu_13',
-      fullName: 'Aditya Joshi',
-      usn: '01FE23BEC007',
-      email: 'aditya.j@peerportal.edu',
-      password: 'Student@123',
-      college: 'RV Institute of Technology',
-      department: 'ECE',
-      semester: '7',
-      academicYear: '4th Year',
-      programmingLanguages: ['C', 'C++', 'Python'],
-      technicalSkills: ['Verilog', 'VLSI', 'Embedded Systems', 'C++'],
-      interests: ['VLSI Design', 'Embedded Firmware', 'Computer Architecture'],
-      learningGoals: 'Build a pipelined RISC-V processor core in Verilog and verify with testbenches.',
-      about: 'ECE final-year student documenting digital design notes, CMOS labs, and ASIC interview prep.',
-      avatar: '',
-      projects: [
-        {
-          title: 'RISC-V 5-Stage Core',
-          description: 'Synthesizable HDL core with hazard detection unit.',
-          tech: 'Verilog, C++'
-        }
-      ],
-      joinedAt: '2026-09-20'
-    },
-    {
-      id: 'stu_14',
-      fullName: 'Tanvi Kapoor',
-      usn: '01FE24BCS091',
-      email: 'tanvi.k@peerportal.edu',
-      password: 'Student@123',
-      college: 'RV Institute of Technology',
-      department: 'CSE',
-      semester: '5',
-      academicYear: '3rd Year',
-      programmingLanguages: ['Python', 'JavaScript', 'C++'],
-      technicalSkills: ['HTML', 'CSS', 'JavaScript', 'Node.js', 'MySQL', 'MongoDB'],
-      interests: ['Web Development', 'System Design', 'Cybersecurity'],
-      learningGoals: 'Learn secure authentication flows and build production-ready REST APIs.',
-      about: 'CSE student focusing on full-stack JavaScript, SQL optimization, and web application security.',
-      avatar: '',
-      projects: [
-        {
-          title: 'QuizVault API',
-          description: 'Timed mock-test engine with analytics export.',
-          tech: 'Node.js, MySQL'
-        }
-      ],
-      joinedAt: '2026-09-24'
-    }
-  ];
-
-  const SEED_RESOURCES = [
-    {
-      id: 'res_1',
-      title: 'Data Structures & Algorithms Complete Unit 1-5 Notes',
-      description: 'Comprehensive semester notes covering linked lists, trees, AVL rotations, graphs, Dijkstra, and dynamic programming with dry-run diagrams.',
-      department: 'CSE',
-      semester: '3',
-      subject: 'Data Structures',
-      category: 'Study Notes',
-      fileType: 'PDF',
-      fileName: 'DSA_Complete_Notes_Sem3.pdf',
-      fileSize: 2457600,
-      uploadedById: 'stu_1',
-      uploadedByName: 'Aarav Sharma',
-      uploadDate: '2026-11-24',
-      downloads: 184,
-      visibility: 'Public',
-      status: 'Published',
-      keywords: ['dsa', 'trees', 'graphs', 'linked list', 'algorithms'],
-      hasStoredBlob: false,
-      previewSummary: 'Unit 1: Asymptotic Complexity & Arrays\nUnit 2: Stacks, Queues & Linked Lists\nUnit 3: Binary Trees, BST & AVL Rotations\nUnit 4: Graph Traversals (BFS/DFS), Shortest Paths\nUnit 5: Hashing & Dynamic Programming Patterns.'
-    },
-    {
-      id: 'res_2',
-      title: 'DBMS SQL Normalization & Transaction Control Guide',
-      description: 'Step-by-step tutorial with ER-to-relational mapping rules, 1NF to BCNF decomposition examples, and ACID concurrency schedules.',
-      department: 'CSE',
-      semester: '5',
-      subject: 'Database Management Systems',
-      category: 'Tutorials',
-      fileType: 'PDF',
-      fileName: 'DBMS_Normalization_Tutorial.pdf',
-      fileSize: 1820400,
-      uploadedById: 'stu_5',
-      uploadedByName: 'Vikramaditya Rao',
-      uploadDate: '2026-11-21',
-      downloads: 149,
-      visibility: 'Public',
-      status: 'Published',
-      keywords: ['dbms', 'mysql', 'sql', 'bcnf', 'normalization', 'acid'],
-      hasStoredBlob: false,
-      previewSummary: 'Covers Functional Dependencies, Armstrong Axioms, Lossless Join Decomposition, 3NF vs BCNF tradeoffs, Two-Phase Locking, and MySQL query optimization tips.'
-    },
-    {
-      id: 'res_3',
-      title: 'Operating Systems Lab Manual (C & POSIX System Calls)',
-      description: 'Complete lab programs for process scheduling (FCFS, SJF, Round Robin), producer-consumer semaphores, banker algorithm, and paging.',
-      department: 'CSE',
-      semester: '4',
-      subject: 'Operating Systems',
-      category: 'Lab Manuals',
-      fileType: 'DOCX',
-      fileName: 'OS_Lab_Manual_Sem4.docx',
-      fileSize: 1340000,
-      uploadedById: 'stu_9',
-      uploadedByName: 'Siddharth Verma',
-      uploadDate: '2026-11-18',
-      downloads: 132,
-      visibility: 'Public',
-      status: 'Published',
-      keywords: ['os', 'c', 'linux', 'scheduling', 'semaphores', 'deadlock'],
-      hasStoredBlob: false,
-      previewSummary: '10 Verified Lab Experiments:\n1. fork(), exec(), wait() process lifecycle\n2. CPU Scheduling Simulators\n3. POSIX Threads & Mutex Synchronization\n4. Banker Deadlock Avoidance\n5. Page Replacement (FIFO, LRU, Optimal).'
-    },
-    {
-      id: 'res_4',
-      title: 'Computer Networks 2023-2025 Solved Question Papers',
-      description: 'Compiled end-semester question papers with marking scheme answers for TCP/IP congestion control, subnetting, and routing protocols.',
-      department: 'ISE',
-      semester: '5',
-      subject: 'Computer Networks',
-      category: 'Previous Year Question Papers',
-      fileType: 'PDF',
-      fileName: 'CN_PYQ_2023_2025_Solved.pdf',
-      fileSize: 3120000,
-      uploadedById: 'stu_3',
-      uploadedByName: 'Rohan Kulkarni',
-      uploadDate: '2026-11-26',
-      downloads: 215,
-      visibility: 'Public',
-      status: 'Published',
-      keywords: ['networks', 'pyq', 'tcp', 'subnetting', 'osi', 'exam'],
-      hasStoredBlob: false,
-      previewSummary: 'Includes 4 full solved university papers with CIDR subnetting numericals, Distance Vector vs Link State routing comparisons, and TCP slow-start graphs.'
-    },
-    {
-      id: 'res_5',
-      title: 'Web Technologies Assignment 2: RESTful API & DOM Patterns',
-      description: 'Reference assignment submission template demonstrating semantic HTML5 forms, CSS Grid responsive cards, and Fetch API error handling.',
-      department: 'ISE',
-      semester: '5',
-      subject: 'Web Technologies',
-      category: 'Assignments',
-      fileType: 'DOCX',
-      fileName: 'WebTech_Assignment2_Template.docx',
-      fileSize: 890500,
-      uploadedById: 'stu_7',
-      uploadedByName: 'Karthik Reddy',
-      uploadDate: '2026-11-15',
-      downloads: 94,
-      visibility: 'Public',
-      status: 'Published',
-      keywords: ['html', 'css', 'javascript', 'dom', 'rest'],
-      hasStoredBlob: false,
-      previewSummary: 'Structured rubric checklist, semantic layout wireframe, client-side validation examples, and API response contract documentation.'
-    },
-    {
-      id: 'res_6',
-      title: 'Machine Learning Math & Scikit-Learn Cheat Sheet',
-      description: 'Quick-reference sheet for gradient descent, bias-variance tradeoff, confusion matrix metrics, PCA, and SVM kernels.',
-      department: 'AIML',
-      semester: '5',
-      subject: 'Machine Learning',
-      category: 'Reference Materials',
-      fileType: 'PDF',
-      fileName: 'ML_Reference_Cheatsheet.pdf',
-      fileSize: 1120000,
-      uploadedById: 'stu_11',
-      uploadedByName: 'Arjun Malhotra',
-      uploadDate: '2026-11-27',
-      downloads: 176,
-      visibility: 'Public',
-      status: 'Published',
-      keywords: ['ml', 'python', 'ai', 'gradient descent', 'svm', 'cheatsheet'],
-      hasStoredBlob: false,
-      previewSummary: 'Concise visual reference covering Precision/Recall/F1, ROC-AUC, Regularization (L1 vs L2), K-Means convergence, and Decision Tree Gini impurity.'
-    },
-    {
-      id: 'res_7',
-      title: 'Digital Signal Processing & Z-Transform Lecture Slides',
-      description: 'Clean slide deck explaining DFT, FFT butterfly diagrams, FIR windowing methods, and bilinear transformation.',
-      department: 'ECE',
-      semester: '5',
-      subject: 'Digital Signal Processing',
-      category: 'Study Notes',
-      fileType: 'PPTX',
-      fileName: 'DSP_FFT_FilterDesign_Slides.pptx',
-      fileSize: 2890000,
-      uploadedById: 'stu_8',
-      uploadedByName: 'Divya Menon',
-      uploadDate: '2026-11-10',
-      downloads: 88,
-      visibility: 'Public',
-      status: 'Published',
-      keywords: ['dsp', 'fft', 'ece', 'matlab', 'filters'],
-      hasStoredBlob: false,
-      previewSummary: '48 illustrated slides covering Radix-2 DIT-FFT butterfly stages, Hamming vs Hanning windows, and MATLAB verification snippets.'
-    },
-    {
-      id: 'res_8',
-      title: 'Embedded C & STM32 Interrupts Practical Tutorial',
-      description: 'Hands-on guide to configuring GPIO registers, NVIC priority levels, PWM timers, and UART serial debugging without bloat.',
-      department: 'ECE',
-      semester: '5',
-      subject: 'Embedded Systems',
-      category: 'Tutorials',
-      fileType: 'PDF',
-      fileName: 'STM32_Interrupts_Tutorial.pdf',
-      fileSize: 1640000,
-      uploadedById: 'stu_4',
-      uploadedByName: 'Meera Krishnan',
-      uploadDate: '2026-11-12',
-      downloads: 77,
-      visibility: 'Public',
-      status: 'Published',
-      keywords: ['embedded', 'c', 'stm32', 'uart', 'iot'],
-      hasStoredBlob: false,
-      previewSummary: 'Explains memory-mapped registers, volatile keyword usage in ISRs, hardware debouncing, and oscilloscope timing verification.'
-    },
-    {
-      id: 'res_9',
-      title: 'Engineering Thermodynamics Formula & Property Reference',
-      description: 'All first/second law equations, Carnot/Rankine cycle efficiency derivations, and steam table reading tips.',
-      department: 'ME',
-      semester: '4',
-      subject: 'Thermodynamics',
-      category: 'Reference Materials',
-      fileType: 'PDF',
-      fileName: 'Thermodynamics_Formula_Handbook.pdf',
-      fileSize: 1410000,
-      uploadedById: 'stu_10',
-      uploadedByName: 'Priya Iyer',
-      uploadDate: '2026-10-29',
-      downloads: 63,
-      visibility: 'Public',
-      status: 'Published',
-      keywords: ['mechanical', 'thermodynamics', 'rankine', 'formulas'],
-      hasStoredBlob: false,
-      previewSummary: 'Organised exam formula booklet for Steady Flow Energy Equation, Entropy generation, Otto/Diesel cycles, and Psychrometry.'
-    },
-    {
-      id: 'res_10',
-      title: 'Java Object-Oriented Programming Lab Experiments',
-      description: 'Complete Java lab solutions covering inheritance, interfaces, custom exceptions, multithreading, and JDBC connectivity.',
-      department: 'CSE',
-      semester: '3',
-      subject: 'Object-Oriented Programming',
-      category: 'Lab Manuals',
-      fileType: 'PDF',
-      fileName: 'Java_OOP_Lab_Manual.pdf',
-      fileSize: 1950000,
-      uploadedById: 'stu_2',
-      uploadedByName: 'Ananya Nair',
-      uploadDate: '2026-11-19',
-      downloads: 121,
-      visibility: 'Public',
-      status: 'Published',
-      keywords: ['java', 'oop', 'lab', 'multithreading', 'jdbc'],
-      hasStoredBlob: false,
-      previewSummary: 'Includes clean UML class diagrams, exception hierarchy chart, thread synchronization code, and viva questions.'
-    },
-    {
-      id: 'res_11',
-      title: 'VLSI Design & CMOS Inverter Past Exam Bank',
-      description: 'Previous 5 semester question papers with stick diagrams, Elmore delay calculations, and static timing analysis.',
-      department: 'ECE',
-      semester: '7',
-      subject: 'VLSI Design',
-      category: 'Previous Year Question Papers',
-      fileType: 'PDF',
-      fileName: 'VLSI_CMOS_PYQ_Collection.pdf',
-      fileSize: 2210000,
-      uploadedById: 'stu_13',
-      uploadedByName: 'Aditya Joshi',
-      uploadDate: '2026-11-04',
-      downloads: 72,
-      visibility: 'Public',
-      status: 'Published',
-      keywords: ['vlsi', 'cmos', 'verilog', 'pyq', 'ece'],
-      hasStoredBlob: false,
-      previewSummary: 'Worked solutions for CMOS noise margins, Euler path stick diagrams, dynamic logic charge sharing, and setup/hold slack.'
-    },
-    {
-      id: 'res_12',
-      title: 'Design & Analysis of Algorithms Assignment Set (Greedy & DP)',
-      description: 'Solved problem set covering Fractional Knapsack, Huffman Coding, Matrix Chain Multiplication, and TSP branch-and-bound.',
-      department: 'CSE',
-      semester: '4',
-      subject: 'Algorithms',
-      category: 'Assignments',
-      fileType: 'PDF',
-      fileName: 'DAA_Greedy_DP_Solutions.pdf',
-      fileSize: 1580000,
-      uploadedById: 'stu_1',
-      uploadedByName: 'Aarav Sharma',
-      uploadDate: '2026-11-28',
-      downloads: 108,
-      visibility: 'Public',
-      status: 'Published',
-      keywords: ['algorithms', 'dp', 'greedy', 'daa', 'knapsack'],
-      hasStoredBlob: false,
-      previewSummary: 'Step-by-step DP table construction, recurrence derivations, and C++ time/space complexity breakdown.'
-    }
-  ];
-
-  const SEED_CONNECTIONS = [
-    { id: 'conn_1', fromId: 'stu_1', toId: 'stu_5', status: 'accepted', createdAt: '2026-11-18' },
-    { id: 'conn_2', fromId: 'stu_2', toId: 'stu_1', status: 'pending', createdAt: '2026-11-27' },
-    { id: 'conn_3', fromId: 'stu_3', toId: 'stu_1', status: 'pending', createdAt: '2026-11-28' },
-    { id: 'conn_4', fromId: 'stu_1', toId: 'stu_7', status: 'pending', createdAt: '2026-11-25' }
-  ];
-
-  const SEED_BOOKMARKS = {
-    stu_1: ['res_2', 'res_4', 'res_6']
-  };
-
-  const SEED_NOTIFICATIONS = {
-    stu_1: [
-      {
-        id: 'notif_1',
-        text: 'Ananya Nair sent you a peer connection request.',
-        type: 'connection',
-        read: false,
-        createdAt: '2026-11-28T10:15:00Z',
-        link: 'peer-connect.html'
-      },
-      {
-        id: 'notif_2',
-        text: 'Rohan Kulkarni sent you a peer connection request.',
-        type: 'connection',
-        read: false,
-        createdAt: '2026-11-28T14:20:00Z',
-        link: 'peer-connect.html'
-      },
-      {
-        id: 'notif_3',
-        text: 'Your upload "Data Structures & Algorithms Complete Unit 1-5 Notes" reached 180+ downloads.',
-        type: 'resource',
-        read: true,
-        createdAt: '2026-11-26T09:00:00Z',
-        link: 'my-uploads.html'
-      }
-    ]
-  };
-
-  const SEED_ACTIVITIES = {
-    stu_1: [
-      {
-        id: 'act_1',
-        text: 'Uploaded "Design & Analysis of Algorithms Assignment Set (Greedy & DP)"',
-        icon: 'fa-cloud-arrow-up',
-        createdAt: '2026-11-28'
-      },
-      {
-        id: 'act_2',
-        text: 'Bookmarked "Machine Learning Math & Scikit-Learn Cheat Sheet"',
-        icon: 'fa-bookmark',
-        createdAt: '2026-11-27'
-      },
-      {
-        id: 'act_3',
-        text: 'Received connection request from Rohan Kulkarni (ISE, Sem 5)',
-        icon: 'fa-user-plus',
-        createdAt: '2026-11-27'
-      },
-      {
-        id: 'act_4',
-        text: 'Connected with Vikramaditya Rao (CSE, Sem 7)',
-        icon: 'fa-handshake',
-        createdAt: '2026-11-18'
-      }
-    ]
-  };
-
-  const SEED_REPORTS = [
-    {
-      id: 'rep_1',
-      resourceId: 'res_5',
-      resourceTitle: 'Web Technologies Assignment 2: RESTful API & DOM Patterns',
-      reportedBy: 'Siddharth Verma (01FE25BCS067)',
-      reason: 'Missing screenshots in section 3 of reference template.',
-      status: 'Pending',
-      reportedAt: '2026-11-27'
-    },
-    {
-      id: 'rep_2',
-      resourceId: 'res_9',
-      resourceTitle: 'Engineering Thermodynamics Formula & Property Reference',
-      reportedBy: 'Meera Krishnan (01FE25BEC210)',
-      reason: 'Verify unit consistency on page 4 (kJ vs J).',
-      status: 'Pending',
-      reportedAt: '2026-11-25'
-    }
-  ];
 
   const USN_REGEX = /^[0-9]{2}[A-Z]{2}[0-9]{2}[A-Z]{3}[0-9]{3}$/;
 
@@ -942,315 +146,418 @@
     return regex.test(str);
   }
 
-  const LEGACY_SEED_USN_MAP = {
-    stu_1: '01FE25BCS402',
-    stu_2: '01FE25BCS401',
-    stu_3: '01FE24BIS105',
-    stu_4: '01FE25BEC210',
-    stu_5: '01FE23BCS088',
-    stu_6: '01FE25BAI012',
-    stu_7: '01FE24BIS029',
-    stu_8: '01FE25BEC044',
-    stu_9: '01FE25BCS067',
-    stu_10: '01FE23BME019',
-    stu_11: '01FE24BAI035',
-    stu_12: '01FE25BIS052',
-    stu_13: '01FE23BEC007',
-    stu_14: '01FE24BCS091'
-  };
-
-  function migrateLegacyUsns() {
-    if (getData(STORAGE_KEYS.USN_MIGRATED_V2, false)) {
-      return;
-    }
-
-    saveData(STORAGE_KEYS.USN_CONFIG, DEFAULT_USN_CONFIG);
-
-    updateData(
-      STORAGE_KEYS.STUDENTS,
-      (students) =>
-        (students || []).map((st) => {
-          const mappedUsn = LEGACY_SEED_USN_MAP[st.id];
-          const isOldSeed = mappedUsn && /^1RV/i.test(String(st.usn || ''));
-          return {
-            ...st,
-            usn: isOldSeed ? mappedUsn : formatUSN(st.usn)
-          };
-        }),
-      []
-    );
-
-    updateData(
-      STORAGE_KEYS.REPORTS,
-      (reports) =>
-        (reports || []).map((rep) => ({
-          ...rep,
-          reportedBy: String(rep.reportedBy || '')
-            .replace('1RV23CS067', '01FE25BCS067')
-            .replace('1RV22EC018', '01FE25BEC210')
-        })),
-      []
-    );
-
-    saveData(STORAGE_KEYS.USN_MIGRATED_V2, true);
-  }
-
-  function initializeStore() {
-    if (!getData(STORAGE_KEYS.INITIALIZED, false)) {
-      saveData(STORAGE_KEYS.STUDENTS, SEED_STUDENTS);
-      saveData(STORAGE_KEYS.RESOURCES, SEED_RESOURCES);
-      saveData(STORAGE_KEYS.BOOKMARKS, SEED_BOOKMARKS);
-      saveData(STORAGE_KEYS.CONNECTIONS, SEED_CONNECTIONS);
-      saveData(STORAGE_KEYS.NOTIFICATIONS, SEED_NOTIFICATIONS);
-      saveData(STORAGE_KEYS.ACTIVITIES, SEED_ACTIVITIES);
-      saveData(STORAGE_KEYS.CATEGORIES, DEFAULT_CATEGORIES);
-      saveData(STORAGE_KEYS.REPORTS, SEED_REPORTS);
-      saveData(STORAGE_KEYS.USN_CONFIG, DEFAULT_USN_CONFIG);
-      saveData(STORAGE_KEYS.INITIALIZED, true);
-      saveData(STORAGE_KEYS.USN_MIGRATED_V2, true);
-      return;
-    }
-    migrateLegacyUsns();
-  }
-
   /* --------------------------------------------------------------------------
-     Session & User Helpers
+     Backend Authentication Helpers (HTTP-only cookie session)
      -------------------------------------------------------------------------- */
 
-  function getCurrentUser() {
-    const session = getData(STORAGE_KEYS.SESSION, null);
-    if (!session || !session.userId) return null;
-    const students = getData(STORAGE_KEYS.STUDENTS, []);
-    return students.find((s) => s.id === session.userId) || null;
-  }
-
-  function setCurrentUserSession(userId, remember = true) {
-    saveData(STORAGE_KEYS.SESSION, {
-      userId,
-      remember: Boolean(remember),
-      loggedInAt: new Date().toISOString()
+  async function registerUser(payload) {
+    return apiRequest('/auth/register', {
+      method: 'POST',
+      body: payload
     });
   }
 
-  function clearUserSession() {
-    deleteData(STORAGE_KEYS.SESSION);
-  }
-
-  function getAdminSession() {
-    return getData(STORAGE_KEYS.ADMIN_SESSION, null);
-  }
-
-  function setAdminSession(adminEmail) {
-    saveData(STORAGE_KEYS.ADMIN_SESSION, {
-      email: adminEmail,
-      role: 'admin',
-      loggedInAt: new Date().toISOString()
+  async function loginUser(identifier, password, rememberMe = true) {
+    const data = await apiRequest('/auth/login', {
+      method: 'POST',
+      body: { identifier, password, rememberMe }
     });
+    return data;
   }
 
-  function clearAdminSession() {
-    deleteData(STORAGE_KEYS.ADMIN_SESSION);
+  async function logoutUser() {
+    await apiRequest('/auth/logout', { method: 'POST' });
   }
 
-  /* --------------------------------------------------------------------------
-     Student, Resource, Bookmark & Connection Domain Helpers
-     -------------------------------------------------------------------------- */
-
-  function getAllStudents() {
-    return getData(STORAGE_KEYS.STUDENTS, []);
-  }
-
-  function getStudentById(id) {
-    return getAllStudents().find((s) => s.id === id) || null;
-  }
-
-  function updateStudentProfile(studentId, patch) {
-    let updatedStudent = null;
-    updateData(STORAGE_KEYS.STUDENTS, (students) =>
-      students.map((s) => {
-        if (s.id === studentId) {
-          updatedStudent = { ...s, ...patch };
-          return updatedStudent;
-        }
-        return s;
-      }),
-      []
-    );
-    return updatedStudent;
-  }
-
-  function getAllResources() {
-    return getData(STORAGE_KEYS.RESOURCES, []);
-  }
-
-  function getActiveCategories() {
-    const cats = getData(STORAGE_KEYS.CATEGORIES, DEFAULT_CATEGORIES);
-    return cats.filter((c) => c.active !== false);
-  }
-
-  function getUserBookmarks(userId) {
-    if (!userId) return [];
-    const map = getData(STORAGE_KEYS.BOOKMARKS, {});
-    return Array.isArray(map[userId]) ? map[userId] : [];
-  }
-
-  function isBookmarked(resourceId, userId = null) {
-    const uid = userId || (getCurrentUser() && getCurrentUser().id);
-    if (!uid) return false;
-    return getUserBookmarks(uid).includes(resourceId);
-  }
-
-  function toggleBookmark(resourceId, userId = null) {
-    const user = userId ? getStudentById(userId) : getCurrentUser();
-    if (!user) return { ok: false, reason: 'auth_required' };
-
-    let added = false;
-    updateData(
-      STORAGE_KEYS.BOOKMARKS,
-      (map) => {
-        const next = { ...(map || {}) };
-        const list = Array.isArray(next[user.id]) ? [...next[user.id]] : [];
-        const idx = list.indexOf(resourceId);
-        if (idx >= 0) {
-          list.splice(idx, 1);
-          added = false;
-        } else {
-          list.unshift(resourceId);
-          added = true;
-        }
-        next[user.id] = list;
-        return next;
-      },
-      {}
-    );
-
-    if (added) {
-      const res = getAllResources().find((r) => r.id === resourceId);
-      if (res) {
-        logActivity(user.id, `Bookmarked "${res.title}"`, 'fa-bookmark');
+  async function fetchCurrentUser() {
+    try {
+      const data = await apiRequest('/auth/me', { method: 'GET' });
+      return data && data.user ? data.user : null;
+    } catch (err) {
+      if (err && err.status === 401) {
+        return null;
       }
+      console.warn('[PeerPortal Auth] Failed to fetch current user:', err);
+      return null;
     }
-
-    return { ok: true, added };
   }
 
-  function getConnections() {
-    return getData(STORAGE_KEYS.CONNECTIONS, []);
+  /* --------------------------------------------------------------------------
+     Backend Student Profile, Skills, Interests & Projects Helpers
+     -------------------------------------------------------------------------- */
+
+  async function fetchMyProfile() {
+    const data = await apiRequest('/profiles/me', { method: 'GET' });
+    return data && data.profile ? data.profile : null;
   }
 
-  function getConnectionStatus(currentUserId, targetUserId) {
-    if (!currentUserId || !targetUserId || currentUserId === targetUserId) {
-      return { status: 'none', record: null };
-    }
-    const conns = getConnections();
-    const record = conns.find(
-      (c) =>
-        (c.fromId === currentUserId && c.toId === targetUserId) ||
-        (c.fromId === targetUserId && c.toId === currentUserId)
-    );
-    if (!record) return { status: 'none', record: null };
-    if (record.status === 'accepted') return { status: 'connected', record };
-    if (record.status === 'pending') {
-      return {
-        status: record.fromId === currentUserId ? 'pending_sent' : 'pending_received',
-        record
-      };
-    }
-    return { status: 'none', record: null };
+  async function fetchProfileById(userId) {
+    const data = await apiRequest(`/profiles/${encodeURIComponent(userId)}`, {
+      method: 'GET'
+    });
+    return data && data.profile ? data.profile : null;
   }
 
-  function getAcceptedConnections(userId) {
-    const conns = getConnections().filter(
-      (c) => c.status === 'accepted' && (c.fromId === userId || c.toId === userId)
-    );
-    return conns
-      .map((c) => getStudentById(c.fromId === userId ? c.toId : c.fromId))
-      .filter(Boolean);
+  async function updateMyProfile(payload) {
+    return apiRequest('/profiles/me', {
+      method: 'PUT',
+      body: payload
+    });
   }
 
-  function getIncomingRequests(userId) {
-    return getConnections()
-      .filter((c) => c.status === 'pending' && c.toId === userId)
-      .map((c) => ({ ...c, sender: getStudentById(c.fromId) }))
-      .filter((c) => c.sender);
+  async function addMySkill(name, category = 'technical') {
+    return apiRequest('/profiles/me/skills', {
+      method: 'POST',
+      body: { name, category }
+    });
   }
 
-  function sendConnectionRequest(fromId, toId) {
-    if (!fromId || !toId || fromId === toId) return { ok: false };
-    const existing = getConnectionStatus(fromId, toId);
-    if (existing.status !== 'none') return { ok: false, reason: 'exists' };
+  async function removeMySkill(skillId) {
+    return apiRequest(`/profiles/me/skills/${encodeURIComponent(skillId)}`, {
+      method: 'DELETE'
+    });
+  }
 
-    const sender = getStudentById(fromId);
-    const receiver = getStudentById(toId);
-    const newConn = {
-      id: 'conn_' + Date.now(),
-      fromId,
-      toId,
-      status: 'pending',
-      createdAt: new Date().toISOString().slice(0, 10)
-    };
+  async function addMyInterest(name) {
+    return apiRequest('/profiles/me/interests', {
+      method: 'POST',
+      body: { name }
+    });
+  }
 
-    updateData(STORAGE_KEYS.CONNECTIONS, (list) => [newConn, ...(list || [])], []);
+  async function removeMyInterest(interestId) {
+    return apiRequest(`/profiles/me/interests/${encodeURIComponent(interestId)}`, {
+      method: 'DELETE'
+    });
+  }
 
-    if (sender && receiver) {
-      addNotification(
-        toId,
-        `${sender.fullName} sent you a peer connection request.`,
-        'connection',
-        'peer-connect.html'
+  async function addMyProject(payload) {
+    return apiRequest('/profiles/me/projects', {
+      method: 'POST',
+      body: payload
+    });
+  }
+
+  async function updateMyProject(projectId, payload) {
+    return apiRequest(`/profiles/me/projects/${encodeURIComponent(projectId)}`, {
+      method: 'PUT',
+      body: payload
+    });
+  }
+
+  async function deleteMyProject(projectId) {
+    return apiRequest(`/profiles/me/projects/${encodeURIComponent(projectId)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  /* --------------------------------------------------------------------------
+     Backend Admin Student Management Helpers
+     -------------------------------------------------------------------------- */
+
+  async function fetchAdminStudents(query = '') {
+    const qs = query ? `?q=${encodeURIComponent(query)}` : '';
+    const data = await apiRequest(`/admin/students${qs}`, { method: 'GET' });
+    return data && Array.isArray(data.students) ? data.students : [];
+  }
+
+  async function blockStudent(userId) {
+    return apiRequest(`/admin/users/${encodeURIComponent(userId)}/block`, {
+      method: 'PUT'
+    });
+  }
+
+  async function unblockStudent(userId) {
+    return apiRequest(`/admin/users/${encodeURIComponent(userId)}/unblock`, {
+      method: 'PUT'
+    });
+  }
+
+  async function fetchAdminDashboard() {
+    return apiRequest('/admin/dashboard', { method: 'GET' });
+  }
+
+  async function fetchAdminResources(status = '') {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    const data = await apiRequest(`/admin/resources${qs}`, { method: 'GET' });
+    return data && Array.isArray(data.resources) ? data.resources : [];
+  }
+
+  async function fetchAdminPendingResources() {
+    const data = await apiRequest('/admin/resources/pending', { method: 'GET' });
+    return data && Array.isArray(data.resources) ? data.resources : [];
+  }
+
+  async function approveAdminResource(resourceId) {
+    return apiRequest(`/admin/resources/${encodeURIComponent(resourceId)}/approve`, {
+      method: 'PUT'
+    });
+  }
+
+  async function rejectAdminResource(resourceId) {
+    return apiRequest(`/admin/resources/${encodeURIComponent(resourceId)}/reject`, {
+      method: 'PUT'
+    });
+  }
+
+  async function fetchAdminCategories() {
+    const data = await apiRequest('/admin/categories', { method: 'GET' });
+    return data && Array.isArray(data.categories) ? data.categories : [];
+  }
+
+  async function createAdminCategory(payload) {
+    return apiRequest('/admin/categories', {
+      method: 'POST',
+      body: payload
+    });
+  }
+
+  async function updateAdminCategory(categoryId, payload) {
+    return apiRequest(`/admin/categories/${encodeURIComponent(categoryId)}`, {
+      method: 'PUT',
+      body: payload
+    });
+  }
+
+  async function deleteAdminCategory(categoryId) {
+    return apiRequest(`/admin/categories/${encodeURIComponent(categoryId)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  async function fetchAdminReports(status = '') {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+    const data = await apiRequest(`/admin/reports${qs}`, { method: 'GET' });
+    return data && Array.isArray(data.reports) ? data.reports : [];
+  }
+
+  async function fetchAdminReportById(reportId) {
+    const data = await apiRequest(`/admin/reports/${encodeURIComponent(reportId)}`, {
+      method: 'GET'
+    });
+    return data && data.report ? data.report : null;
+  }
+
+  async function resolveAdminReport(reportId, status) {
+    return apiRequest(`/admin/reports/${encodeURIComponent(reportId)}`, {
+      method: 'PUT',
+      body: { status }
+    });
+  }
+
+  async function fetchAdminsList() {
+    const data = await apiRequest('/admin/admins', { method: 'GET' });
+    return data && Array.isArray(data.admins) ? data.admins : [];
+  }
+
+  async function promoteToAdmin(userId) {
+    return apiRequest(`/admin/users/${encodeURIComponent(userId)}/promote`, {
+      method: 'PUT'
+    });
+  }
+
+  async function demoteAdmin(userId) {
+    return apiRequest(`/admin/users/${encodeURIComponent(userId)}/demote`, {
+      method: 'PUT'
+    });
+  }
+
+  /* --------------------------------------------------------------------------
+     Backend Resource Library Helpers
+     -------------------------------------------------------------------------- */
+
+  async function fetchCategories() {
+    const data = await apiRequest('/categories', { method: 'GET' });
+    return data && Array.isArray(data.categories) ? data.categories : [];
+  }
+
+  async function fetchPublicStats() {
+    const data = await apiRequest('/stats/public', { method: 'GET' });
+    return data && data.stats ? data.stats : null;
+  }
+
+  async function fetchResources(filters = {}) {
+    const params = new URLSearchParams();
+    if (filters.q) params.set('q', filters.q);
+    if (filters.department) params.set('department', filters.department);
+    if (filters.semester) params.set('semester', filters.semester);
+    if (filters.subject) params.set('subject', filters.subject);
+    if (filters.category) params.set('category', filters.category);
+    if (filters.days) params.set('days', filters.days);
+    if (filters.sort) params.set('sort', filters.sort);
+
+    const qs = params.toString();
+    const endpoint = qs ? `/resources?${qs}` : '/resources';
+    const data = await apiRequest(endpoint, { method: 'GET' });
+    return data && Array.isArray(data.resources) ? data.resources : [];
+  }
+
+  async function fetchResourceById(resourceId) {
+    const data = await apiRequest(`/resources/${encodeURIComponent(resourceId)}`, {
+      method: 'GET'
+    });
+    return data && data.resource ? data.resource : null;
+  }
+
+  async function uploadResource(formData) {
+    return apiRequest('/resources', {
+      method: 'POST',
+      body: formData
+    });
+  }
+
+  async function fetchResourceBlob(endpoint) {
+    const url = `${API_INTEGRATION_CONFIG.baseUrl}${endpoint}`;
+    let response;
+    try {
+      response = await fetch(url, {
+        method: 'GET',
+        credentials: 'include'
+      });
+    } catch (networkErr) {
+      const err = new Error(
+        `Unable to reach the backend server (${API_INTEGRATION_CONFIG.baseUrl}). Ensure the backend is running on port 5000.`
       );
-      logActivity(fromId, `Sent connection request to ${receiver.fullName}`, 'fa-user-plus');
+      err.isNetworkError = true;
+      err.cause = networkErr;
+      throw err;
     }
-    return { ok: true, connection: newConn };
-  }
 
-  function cancelConnectionRequest(fromId, toId) {
-    updateData(
-      STORAGE_KEYS.CONNECTIONS,
-      (list) =>
-        (list || []).filter(
-          (c) => !(c.status === 'pending' && c.fromId === fromId && c.toId === toId)
-        ),
-      []
-    );
-    return { ok: true };
-  }
-
-  function respondToConnectionRequest(connId, accept) {
-    let targetConn = null;
-    updateData(
-      STORAGE_KEYS.CONNECTIONS,
-      (list) => {
-        if (!accept) {
-          targetConn = (list || []).find((c) => c.id === connId) || null;
-          return (list || []).filter((c) => c.id !== connId);
-        }
-        return (list || []).map((c) => {
-          if (c.id === connId) {
-            targetConn = { ...c, status: 'accepted' };
-            return targetConn;
-          }
-          return c;
-        });
-      },
-      []
-    );
-
-    if (accept && targetConn) {
-      const accepter = getStudentById(targetConn.toId);
-      const requester = getStudentById(targetConn.fromId);
-      if (accepter && requester) {
-        addNotification(
-          requester.id,
-          `${accepter.fullName} accepted your peer connection request!`,
-          'connection',
-          `profile.html?id=${accepter.id}`
-        );
-        logActivity(accepter.id, `Connected with ${requester.fullName}`, 'fa-handshake');
-        logActivity(requester.id, `Connected with ${accepter.fullName}`, 'fa-handshake');
+    if (!response.ok) {
+      let msg = `Request failed with status ${response.status}`;
+      try {
+        const data = await response.json();
+        if (data && data.message) msg = data.message;
+      } catch {
+        // Ignore non-JSON error body
       }
+      const err = new Error(msg);
+      err.status = response.status;
+      throw err;
     }
-    return { ok: true };
+
+    return {
+      blob: await response.blob(),
+      contentDisposition: response.headers.get('content-disposition') || '',
+      contentType: response.headers.get('content-type') || ''
+    };
+  }
+
+  async function fetchResourcePreviewBlob(resourceId) {
+    return fetchResourceBlob(`/resources/${encodeURIComponent(resourceId)}/preview`);
+  }
+
+  async function fetchResourceDownloadBlob(resourceId) {
+    return fetchResourceBlob(`/resources/${encodeURIComponent(resourceId)}/download`);
+  }
+
+  async function fetchMyUploads() {
+    const data = await apiRequest('/resources/mine', { method: 'GET' });
+    return data && Array.isArray(data.resources) ? data.resources : [];
+  }
+
+  async function updateResource(resourceId, payload) {
+    return apiRequest(`/resources/${encodeURIComponent(resourceId)}`, {
+      method: 'PUT',
+      body: payload
+    });
+  }
+
+  async function deleteResource(resourceId) {
+    return apiRequest(`/resources/${encodeURIComponent(resourceId)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  /* --------------------------------------------------------------------------
+     Backend Bookmarks Helpers
+     -------------------------------------------------------------------------- */
+
+  async function fetchBookmarks() {
+    const data = await apiRequest('/bookmarks', { method: 'GET' });
+    return data && Array.isArray(data.bookmarks) ? data.bookmarks : [];
+  }
+
+  async function addBookmark(resourceId) {
+    return apiRequest(`/bookmarks/${encodeURIComponent(resourceId)}`, {
+      method: 'POST'
+    });
+  }
+
+  async function removeBookmark(resourceId) {
+    return apiRequest(`/bookmarks/${encodeURIComponent(resourceId)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  /* --------------------------------------------------------------------------
+     Backend Peer Connect, Connections & Notifications Helpers
+     -------------------------------------------------------------------------- */
+
+  async function fetchPeers(filters = {}) {
+    const params = new URLSearchParams();
+    if (filters.q) params.set('q', filters.q);
+    if (filters.department) params.set('department', filters.department);
+    if (filters.semester) params.set('semester', filters.semester);
+    if (filters.language) params.set('language', filters.language);
+    if (filters.skill) params.set('skill', filters.skill);
+    if (filters.interest) params.set('interest', filters.interest);
+    if (filters.sort) params.set('sort', filters.sort);
+
+    const qs = params.toString();
+    const endpoint = qs ? `/peers?${qs}` : '/peers';
+    const data = await apiRequest(endpoint, { method: 'GET' });
+    return data && Array.isArray(data.peers) ? data.peers : [];
+  }
+
+  async function fetchPeerSuggestions() {
+    const data = await apiRequest('/peers/suggestions', { method: 'GET' });
+    return data && Array.isArray(data.suggestions) ? data.suggestions : [];
+  }
+
+  async function fetchAcceptedConnectionsList() {
+    const data = await apiRequest('/connections', { method: 'GET' });
+    return data && Array.isArray(data.connections) ? data.connections : [];
+  }
+
+  async function fetchIncomingConnectionRequests() {
+    const data = await apiRequest('/connections/requests', { method: 'GET' });
+    return data && Array.isArray(data.requests) ? data.requests : [];
+  }
+
+  async function sendPeerConnectionRequest(userId) {
+    return apiRequest(`/connections/${encodeURIComponent(userId)}`, {
+      method: 'POST'
+    });
+  }
+
+  async function acceptConnectionRequest(connectionId) {
+    return apiRequest(`/connections/${encodeURIComponent(connectionId)}/accept`, {
+      method: 'PUT'
+    });
+  }
+
+  async function rejectConnectionRequest(connectionId) {
+    return apiRequest(`/connections/${encodeURIComponent(connectionId)}/reject`, {
+      method: 'PUT'
+    });
+  }
+
+  async function removeConnection(connectionId) {
+    return apiRequest(`/connections/${encodeURIComponent(connectionId)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  async function fetchNotifications() {
+    const data = await apiRequest('/notifications', { method: 'GET' });
+    return data && Array.isArray(data.notifications) ? data.notifications : [];
+  }
+
+  async function markNotificationRead(notificationId) {
+    return apiRequest(`/notifications/${encodeURIComponent(notificationId)}/read`, {
+      method: 'PUT'
+    });
   }
 
   /* --------------------------------------------------------------------------
@@ -1336,77 +643,6 @@
   }
 
   /* --------------------------------------------------------------------------
-     Notifications & Activities
-     -------------------------------------------------------------------------- */
-
-  function getNotifications(userId) {
-    if (!userId) return [];
-    const map = getData(STORAGE_KEYS.NOTIFICATIONS, {});
-    return Array.isArray(map[userId]) ? map[userId] : [];
-  }
-
-  function addNotification(userId, text, type = 'info', link = 'dashboard.html') {
-    updateData(
-      STORAGE_KEYS.NOTIFICATIONS,
-      (map) => {
-        const next = { ...(map || {}) };
-        const list = Array.isArray(next[userId]) ? [...next[userId]] : [];
-        list.unshift({
-          id: 'notif_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-          text,
-          type,
-          read: false,
-          createdAt: new Date().toISOString(),
-          link
-        });
-        next[userId] = list.slice(0, 20);
-        return next;
-      },
-      {}
-    );
-  }
-
-  function markAllNotificationsRead(userId) {
-    updateData(
-      STORAGE_KEYS.NOTIFICATIONS,
-      (map) => {
-        const next = { ...(map || {}) };
-        if (Array.isArray(next[userId])) {
-          next[userId] = next[userId].map((n) => ({ ...n, read: true }));
-        }
-        return next;
-      },
-      {}
-    );
-  }
-
-  function getActivities(userId) {
-    if (!userId) return [];
-    const map = getData(STORAGE_KEYS.ACTIVITIES, {});
-    return Array.isArray(map[userId]) ? map[userId] : [];
-  }
-
-  function logActivity(userId, text, icon = 'fa-bolt') {
-    if (!userId) return;
-    updateData(
-      STORAGE_KEYS.ACTIVITIES,
-      (map) => {
-        const next = { ...(map || {}) };
-        const list = Array.isArray(next[userId]) ? [...next[userId]] : [];
-        list.unshift({
-          id: 'act_' + Date.now(),
-          text,
-          icon,
-          createdAt: new Date().toISOString().slice(0, 10)
-        });
-        next[userId] = list.slice(0, 15);
-        return next;
-      },
-      {}
-    );
-  }
-
-  /* --------------------------------------------------------------------------
      Formatting & Security Escaping Utilities
      -------------------------------------------------------------------------- */
 
@@ -1443,47 +679,69 @@
     });
   }
 
-  // Initialize demo store immediately when loaded
-  initializeStore();
-
   // Public API on window.PeerPortalStorage
   global.PeerPortalStorage = {
     STORAGE_KEYS,
     API_INTEGRATION_CONFIG,
-    saveData,
+    apiRequest,
+    registerUser,
+    loginUser,
+    logoutUser,
+    fetchCurrentUser,
+    fetchMyProfile,
+    fetchProfileById,
+    updateMyProfile,
+    addMySkill,
+    removeMySkill,
+    addMyInterest,
+    removeMyInterest,
+    addMyProject,
+    updateMyProject,
+    deleteMyProject,
+    fetchAdminStudents,
+    blockStudent,
+    unblockStudent,
+    fetchAdminDashboard,
+    fetchAdminResources,
+    fetchAdminPendingResources,
+    approveAdminResource,
+    rejectAdminResource,
+    fetchAdminCategories,
+    createAdminCategory,
+    updateAdminCategory,
+    deleteAdminCategory,
+    fetchAdminReports,
+    fetchAdminReportById,
+    resolveAdminReport,
+    fetchAdminsList,
+    promoteToAdmin,
+    demoteAdmin,
+    fetchCategories,
+    fetchPublicStats,
+    fetchResources,
+    fetchResourceById,
+    uploadResource,
+    fetchResourcePreviewBlob,
+    fetchResourceDownloadBlob,
+    fetchMyUploads,
+    updateResource,
+    deleteResource,
+    fetchBookmarks,
+    addBookmark,
+    removeBookmark,
+    fetchPeers,
+    fetchPeerSuggestions,
+    fetchAcceptedConnectionsList,
+    fetchIncomingConnectionRequests,
+    sendPeerConnectionRequest,
+    acceptConnectionRequest,
+    rejectConnectionRequest,
+    removeConnection,
+    fetchNotifications,
+    markNotificationRead,
     getData,
-    updateData,
-    deleteData,
-    FileVault,
-    initializeStore,
-    getCurrentUser,
-    setCurrentUserSession,
-    clearUserSession,
-    getAdminSession,
-    setAdminSession,
-    clearAdminSession,
-    getAllStudents,
-    getStudentById,
-    updateStudentProfile,
-    getAllResources,
-    getActiveCategories,
-    getUserBookmarks,
-    isBookmarked,
-    toggleBookmark,
-    getConnections,
-    getConnectionStatus,
-    getAcceptedConnections,
-    getIncomingRequests,
-    sendConnectionRequest,
-    cancelConnectionRequest,
-    respondToConnectionRequest,
     calculatePeerMatch,
     getCombinedSkills,
-    getNotifications,
-    addNotification,
-    markAllNotificationsRead,
-    getActivities,
-    logActivity,
     escapeHTML,
     getInitials,
     formatFileSize,

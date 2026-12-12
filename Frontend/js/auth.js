@@ -74,19 +74,6 @@
     const errPassword = document.getElementById('login-password-error');
     const errForm = document.getElementById('login-form-error');
 
-    // Demo quick-fill
-    const demoBtn = document.getElementById('fill-demo-student-btn');
-    if (demoBtn) {
-      demoBtn.addEventListener('click', () => {
-        identifierEl.value = 'aarav@peerportal.edu';
-        passwordEl.value = 'Student@123';
-        errIdentifier.textContent = '';
-        errPassword.textContent = '';
-        errForm.textContent = '';
-        UI.showToast('Demo student credentials filled. Click Login!', 'info');
-      });
-    }
-
     // Forgot Password modal
     const forgotBtn = document.getElementById('forgot-password-btn');
     const forgotForm = document.getElementById('forgot-password-form');
@@ -96,33 +83,14 @@
     if (forgotForm) {
       forgotForm.addEventListener('submit', (e) => {
         e.preventDefault();
-        const resetId = document.getElementById('reset-identifier').value.trim().toLowerCase();
-        const newPw = document.getElementById('reset-new-password').value;
         const resetErr = document.getElementById('reset-error');
-        resetErr.textContent = '';
-
-        if (!resetId || newPw.length < 6) {
-          resetErr.textContent = 'Enter a valid Email/USN and a password of at least 6 characters.';
-          return;
-        }
-
-        const students = S.getAllStudents();
-        const target = students.find(
-          (st) => st.email.toLowerCase() === resetId || st.usn.toLowerCase() === resetId
-        );
-        if (!target) {
-          resetErr.textContent = 'No student account found with that Email or USN.';
-          return;
-        }
-
-        S.updateStudentProfile(target.id, { password: newPw });
-        UI.closeModal('forgot-password-modal');
-        UI.showToast('Demo password updated! You can now sign in.', 'success');
+        resetErr.textContent =
+          'Password reset via email is not enabled yet. Please contact support@peerportal.edu.';
       });
     }
 
-    // Login Submission
-    form.addEventListener('submit', (e) => {
+    // Login Submission (Backend POST /api/v1/auth/login)
+    form.addEventListener('submit', async (e) => {
       e.preventDefault();
       errIdentifier.textContent = '';
       errPassword.textContent = '';
@@ -142,25 +110,30 @@
       }
       if (!valid) return;
 
-      const students = S.getAllStudents();
-      const norm = identifier.toLowerCase();
-      const user = students.find(
-        (st) => st.email.toLowerCase() === norm || st.usn.toLowerCase() === norm
-      );
+      const submitBtn = form.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
 
-      if (!user || user.password !== password) {
-        errForm.textContent = 'Invalid Email/USN or password. Try the demo credentials below.';
-        return;
+      try {
+        const result = await S.loginUser(
+          identifier,
+          password,
+          rememberEl ? rememberEl.checked : true
+        );
+        const user = result && result.user;
+        UI.showToast(`Welcome back, ${user ? user.fullName : 'Student'}!`, 'success');
+
+        const params = new URLSearchParams(window.location.search);
+        const defaultTarget = user && user.role === 'admin' ? 'admin.html' : 'dashboard.html';
+        const redirect = params.get('redirect') || defaultTarget;
+        setTimeout(() => {
+          window.location.href = redirect;
+        }, 450);
+      } catch (err) {
+        errForm.textContent = (err && err.message) || 'Invalid Email/USN or password.';
+        UI.showToast(errForm.textContent, 'error');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
       }
-
-      S.setCurrentUserSession(user.id, rememberEl ? rememberEl.checked : true);
-      UI.showToast(`Welcome back, ${user.fullName}!`, 'success');
-
-      const params = new URLSearchParams(window.location.search);
-      const redirect = params.get('redirect') || 'dashboard.html';
-      setTimeout(() => {
-        window.location.href = redirect;
-      }, 500);
     });
   }
 
@@ -276,14 +249,15 @@
         try {
           avatarDataUrl = await resizeImageToDataUrl(file);
           avatarPreview.innerHTML = `<img src="${avatarDataUrl}" alt="Avatar Preview">`;
+          UI.showToast('Note: Avatar image upload is not saved on the server yet; initials will be used.', 'info');
         } catch (err) {
           UI.showToast('Could not process selected image.', 'error');
         }
       });
     }
 
-    // Registration Submit
-    form.addEventListener('submit', (e) => {
+    // Registration Submit (Backend POST /api/v1/auth/register)
+    form.addEventListener('submit', async (e) => {
       e.preventDefault();
 
       // Clear previous errors
@@ -341,47 +315,46 @@
       if (!learningGoals) setErr('err-goals', 'Please share your learning goals.');
       if (!about) setErr('err-about', 'Please write a short introduction.');
 
-      // Duplicate check
-      const existingStudents = S.getAllStudents();
-      if (existingStudents.some((s) => s.email.toLowerCase() === email)) {
-        setErr('err-email', 'An account with this email already exists.');
-      }
-      if (existingStudents.some((s) => s.usn.toUpperCase() === usn)) {
-        setErr('err-usn', 'An account with this USN is already registered.');
-      }
-
       if (!isValid) {
         UI.showToast('Please fix the highlighted registration fields.', 'warning');
         return;
       }
 
-      const newStudent = {
-        id: 'stu_' + Date.now(),
-        fullName,
-        usn,
-        email,
-        password,
-        college,
-        department,
-        semester,
-        academicYear,
-        programmingLanguages: langs,
-        technicalSkills: techSkills,
-        interests,
-        learningGoals,
-        about,
-        avatar: avatarDataUrl,
-        projects: [],
-        joinedAt: new Date().toISOString().slice(0, 10)
-      };
+      const submitBtn = form.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
 
-      S.updateData(S.STORAGE_KEYS.STUDENTS, (list) => [...(list || []), newStudent], []);
-      S.logActivity(newStudent.id, 'Created Peer Portal student profile', 'fa-user-check');
+      try {
+        await S.registerUser({
+          fullName,
+          usn,
+          email,
+          password,
+          college,
+          department,
+          semester: Number(semester),
+          academicYear,
+          programmingLanguages: langs,
+          technicalSkills: techSkills,
+          interests,
+          learningGoals,
+          about
+        });
 
-      UI.showToast('Registration successful! Redirecting to login...', 'success');
-      setTimeout(() => {
-        window.location.href = 'login.html';
-      }, 900);
+        UI.showToast('Registration successful! Redirecting to login...', 'success');
+        setTimeout(() => {
+          window.location.href = 'login.html';
+        }, 850);
+      } catch (err) {
+        const msg = (err && err.message) || 'Registration failed.';
+        if (/email/i.test(msg)) {
+          setErr('err-email', msg);
+        } else if (/usn/i.test(msg)) {
+          setErr('err-usn', msg);
+        }
+        UI.showToast(msg, 'error');
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
     });
   }
 

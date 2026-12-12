@@ -132,7 +132,7 @@
   /* --------------------------------------------------------------------------
      Public Navbar (index.html, about.html)
      -------------------------------------------------------------------------- */
-  function initPublicNavbar() {
+  async function initPublicNavbar() {
     const hamburger = document.getElementById('hamburger-btn');
     const mobileMenu = document.getElementById('mobile-menu');
 
@@ -146,15 +146,30 @@
       });
     }
 
-    // Update nav auth buttons if a student is already signed in
-    const user = S.getCurrentUser();
+    // Update nav auth buttons if a user is already signed in via backend session
+    const user = await S.fetchCurrentUser();
     const navActions = document.getElementById('public-nav-actions');
     const mobileActions = document.getElementById('mobile-nav-actions');
+    const targetDashboard = user && user.role === 'admin' ? 'admin.html' : 'dashboard.html';
+    const targetLabel = user && user.role === 'admin' ? 'Admin Portal' : 'Dashboard';
+
+    // Hide protected navigation links for guests
+    if (!user) {
+      document
+        .querySelectorAll(
+          '.nav-links a[href="peer-connect.html"], .mobile-menu a[href="peer-connect.html"], .footer-links a[href="peer-connect.html"], .footer-links a[href="upload-resource.html"], .footer-links a[href="bookmarks.html"], .footer-links a[href="dashboard.html"]'
+        )
+        .forEach((link) => {
+          const li = link.closest('li');
+          if (li) li.classList.add('hidden');
+          else link.classList.add('hidden');
+        });
+    }
 
     if (user && navActions) {
       navActions.innerHTML = `
-        <a href="dashboard.html" class="btn btn-outline btn-sm">
-          <i class="fa-solid fa-gauge-high"></i> Dashboard
+        <a href="${targetDashboard}" class="btn btn-outline btn-sm">
+          <i class="fa-solid fa-gauge-high"></i> ${targetLabel}
         </a>
         <button type="button" class="btn btn-primary btn-sm" id="public-logout-btn">
           <i class="fa-solid fa-right-from-bracket"></i> Logout
@@ -162,8 +177,8 @@
       `;
       const logoutBtn = document.getElementById('public-logout-btn');
       if (logoutBtn) {
-        logoutBtn.addEventListener('click', () => {
-          S.clearUserSession();
+        logoutBtn.addEventListener('click', async () => {
+          await S.logoutUser();
           showToast('Logged out successfully.', 'success');
           setTimeout(() => {
             window.location.href = 'index.html';
@@ -174,7 +189,7 @@
 
     if (user && mobileActions) {
       mobileActions.innerHTML = `
-        <a href="dashboard.html" class="btn btn-primary btn-block">Go to Dashboard (${S.escapeHTML(user.fullName.split(' ')[0])})</a>
+        <a href="${targetDashboard}" class="btn btn-primary btn-block">Go to ${targetLabel} (${S.escapeHTML(user.fullName.split(' ')[0])})</a>
       `;
     }
   }
@@ -182,50 +197,100 @@
   /* --------------------------------------------------------------------------
      Authenticated App Shell (Sidebar + Topbar)
      -------------------------------------------------------------------------- */
-  function requireAuth(redirectBack = true) {
-    const user = S.getCurrentUser();
+  async function requireAuth(redirectBack = true) {
+    const user = await S.fetchCurrentUser();
     if (!user) {
       if (redirectBack) {
         const page = window.location.pathname.split('/').pop() || 'dashboard.html';
-        window.location.href = `login.html?redirect=${encodeURIComponent(page)}`;
+        window.location.replace(`login.html?redirect=${encodeURIComponent(page)}`);
       }
       return null;
     }
     return user;
   }
 
-  function initAppShell(activeNavKey, options = {}) {
-    const user = options.allowGuest ? S.getCurrentUser() : requireAuth(true);
+  let pageshowBound = false;
+
+  async function initAppShell(activeNavKey, options = {}) {
+    const appShell = document.querySelector('.app-shell');
+    if (!options.allowGuest && appShell) {
+      appShell.style.visibility = 'hidden';
+    }
+
+    const user = options.allowGuest ? await S.fetchCurrentUser() : await requireAuth(true);
     if (!options.allowGuest && !user) return null;
+
+    if (appShell) {
+      appShell.style.visibility = 'visible';
+    }
+
+    // Re-check authentication when restored from browser Back/Forward cache (bfcache)
+    if (!pageshowBound && !options.allowGuest) {
+      pageshowBound = true;
+      window.addEventListener('pageshow', async (event) => {
+        if (event.persisted && appShell) {
+          appShell.style.visibility = 'hidden';
+        }
+        const activeUser = await S.fetchCurrentUser();
+        if (!activeUser) {
+          const page = window.location.pathname.split('/').pop() || 'dashboard.html';
+          window.location.replace(`login.html?redirect=${encodeURIComponent(page)}`);
+          return;
+        }
+        if (appShell) {
+          appShell.style.visibility = 'visible';
+        }
+      });
+    }
 
     const sidebarEl = document.getElementById('app-sidebar');
     const topbarEl = document.getElementById('app-topbar');
 
-    const incomingCount = user ? S.getIncomingRequests(user.id).length : 0;
-    const bookmarksCount = user ? S.getUserBookmarks(user.id).length : 0;
+    let incomingCount = 0;
+    let bookmarksCount = 0;
+    let notifications = [];
+
+    if (user) {
+      if (user.role === 'student') {
+        const [reqsRes, bmRes, notifRes] = await Promise.all([
+          S.fetchIncomingConnectionRequests().catch(() => []),
+          S.fetchBookmarks().catch(() => []),
+          S.fetchNotifications().catch(() => [])
+        ]);
+        incomingCount = reqsRes.length;
+        bookmarksCount = bmRes.length;
+        notifications = notifRes;
+      } else {
+        notifications = await S.fetchNotifications().catch(() => []);
+      }
+    }
 
     if (sidebarEl) {
-      const navItems = [
-        { key: 'dashboard', label: 'Dashboard', href: 'dashboard.html', icon: 'fa-house' },
-        { key: 'resources', label: 'Academic Resources', href: 'resources.html', icon: 'fa-book' },
-        {
-          key: 'peers',
-          label: 'Peer Connect',
-          href: 'peer-connect.html',
-          icon: 'fa-user-group',
-          badge: incomingCount > 0 ? incomingCount : ''
-        },
-        { key: 'upload', label: 'Upload Resource', href: 'upload-resource.html', icon: 'fa-cloud-arrow-up' },
-        {
-          key: 'bookmarks',
-          label: 'My Bookmarks',
-          href: 'bookmarks.html',
-          icon: 'fa-bookmark',
-          badge: bookmarksCount > 0 ? bookmarksCount : ''
-        },
-        { key: 'my-uploads', label: 'My Uploads', href: 'my-uploads.html', icon: 'fa-folder-open' },
-        { key: 'profile', label: 'My Profile', href: 'profile.html', icon: 'fa-id-card' }
-      ];
+      const navItems = user
+        ? [
+            { key: 'dashboard', label: 'Dashboard', href: 'dashboard.html', icon: 'fa-house' },
+            { key: 'resources', label: 'Academic Resources', href: 'resources.html', icon: 'fa-book' },
+            {
+              key: 'peers',
+              label: 'Peer Connect',
+              href: 'peer-connect.html',
+              icon: 'fa-user-group',
+              badge: incomingCount > 0 ? incomingCount : ''
+            },
+            { key: 'upload', label: 'Upload Resource', href: 'upload-resource.html', icon: 'fa-cloud-arrow-up' },
+            {
+              key: 'bookmarks',
+              label: 'My Bookmarks',
+              href: 'bookmarks.html',
+              icon: 'fa-bookmark',
+              badge: bookmarksCount > 0 ? bookmarksCount : ''
+            },
+            { key: 'my-uploads', label: 'My Uploads', href: 'my-uploads.html', icon: 'fa-folder-open' },
+            { key: 'profile', label: 'My Profile', href: 'profile.html', icon: 'fa-id-card' }
+          ]
+        : [
+            { key: 'resources', label: 'Academic Resources', href: 'resources.html', icon: 'fa-book' }
+          ];
 
       sidebarEl.innerHTML = `
         <div class="sidebar-header">
@@ -242,7 +307,7 @@
           ${navItems
             .map(
               (item) => `
-              <a href="${item.href}" class="sidebar-link ${activeNavKey === item.key ? 'active' : ''}">
+              <a href="${item.href}" class="sidebar-link ${activeNavKey === item.key ? 'active' : ''}" title="${item.label}">
                 <i class="fa-solid ${item.icon}"></i>
                 <span>${item.label}</span>
                 ${item.badge !== '' && item.badge !== undefined ? `<span class="nav-badge">${item.badge}</span>` : ''}
@@ -250,17 +315,17 @@
             )
             .join('')}
           <div class="sidebar-section-label" style="margin-top:10px;">Explore</div>
-          <a href="index.html" class="sidebar-link"><i class="fa-solid fa-globe"></i><span>Home Page</span></a>
-          <a href="about.html" class="sidebar-link"><i class="fa-solid fa-circle-info"></i><span>About Project</span></a>
+          <a href="index.html" class="sidebar-link" title="Home Page"><i class="fa-solid fa-globe"></i><span>Home Page</span></a>
+          <a href="about.html" class="sidebar-link" title="About Project"><i class="fa-solid fa-circle-info"></i><span>About Project</span></a>
         </nav>
         <div class="sidebar-footer">
           ${
             user
-              ? `<button type="button" class="sidebar-logout" id="sidebar-logout-btn">
+              ? `<button type="button" class="sidebar-logout" id="sidebar-logout-btn" title="Logout">
                    <i class="fa-solid fa-right-from-bracket"></i>
                    <span>Logout</span>
                  </button>`
-              : `<a href="login.html" class="sidebar-link active">
+              : `<a href="login.html" class="sidebar-link active" title="Student Login">
                    <i class="fa-solid fa-right-to-bracket"></i>
                    <span>Student Login</span>
                  </a>`
@@ -279,12 +344,11 @@
     }
 
     if (topbarEl) {
-      const notifications = user ? S.getNotifications(user.id) : [];
       const unreadCount = notifications.filter((n) => !n.read).length;
 
       topbarEl.innerHTML = `
         <div class="topbar-left">
-          <button type="button" class="sidebar-toggle-btn" id="sidebar-toggle-btn" aria-label="Open menu">
+          <button type="button" class="sidebar-toggle-btn" id="sidebar-toggle-btn" aria-label="Toggle navigation menu" aria-expanded="true">
             <i class="fa-solid fa-bars"></i>
           </button>
           <form class="topbar-search" id="topbar-search-form">
@@ -311,7 +375,7 @@
                         ? notifications
                             .map(
                               (n) => `
-                              <a href="${S.escapeHTML(n.link || 'dashboard.html')}" class="dropdown-item ${n.read ? '' : 'unread'}">
+                              <a href="${S.escapeHTML(n.link || 'dashboard.html')}" class="dropdown-item ${n.read ? '' : 'unread'}" data-notif-id="${S.escapeHTML(n.id)}">
                                 <i class="fa-solid ${n.type === 'connection' ? 'fa-user-group' : 'fa-book'}" style="color:var(--primary-red); margin-top:3px;"></i>
                                 <div>
                                   <div>${S.escapeHTML(n.text)}</div>
@@ -333,7 +397,7 @@
                 <div class="dropdown-panel profile-dropdown" id="profile-dropdown">
                   <div class="dropdown-header" style="flex-direction:column; align-items:flex-start; gap:2px;">
                     <span>${S.escapeHTML(user.fullName)}</span>
-                    <span style="font-size:0.76rem; font-weight:500; color:var(--text-secondary);">${S.escapeHTML(user.usn)} • ${S.escapeHTML(user.department)}</span>
+                    <span style="font-size:0.76rem; font-weight:500; color:var(--text-secondary);">${S.escapeHTML(user.usn || (user.role === 'admin' ? 'ADMIN' : ''))} • ${S.escapeHTML(user.department || (user.role === 'admin' ? 'Administration' : ''))}</span>
                   </div>
                   <a href="profile.html"><i class="fa-solid fa-id-card"></i> View Profile</a>
                   <a href="bookmarks.html"><i class="fa-solid fa-bookmark"></i> My Bookmarks</a>
@@ -350,21 +414,71 @@
       `;
     }
 
-    // Bind sidebar drawer events
+    // Bind sidebar drawer & desktop compact toggle events
+    const shellEl = document.querySelector('.app-shell');
     const toggleBtn = document.getElementById('sidebar-toggle-btn');
     const closeBtn = document.getElementById('sidebar-close-btn');
+    const isDesktopViewport = () => window.innerWidth > 960;
+
+    const syncToggleAria = () => {
+      if (!toggleBtn) return;
+      if (isDesktopViewport()) {
+        const collapsed = shellEl ? shellEl.classList.contains('sidebar-collapsed') : false;
+        toggleBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        toggleBtn.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+      } else {
+        const open = sidebarEl ? sidebarEl.classList.contains('open') : false;
+        toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        toggleBtn.setAttribute('aria-label', open ? 'Close navigation menu' : 'Open navigation menu');
+      }
+    };
+
+    if (shellEl && localStorage.getItem('pp_sidebar_collapsed') === '1') {
+      shellEl.classList.add('sidebar-collapsed');
+    }
+    syncToggleAria();
+
     const closeSidebar = () => {
       if (sidebarEl) sidebarEl.classList.remove('open');
       if (overlay) overlay.classList.remove('open');
+      syncToggleAria();
     };
+
     if (toggleBtn && sidebarEl) {
       toggleBtn.addEventListener('click', () => {
-        sidebarEl.classList.add('open');
-        if (overlay) overlay.classList.add('open');
+        if (isDesktopViewport() && shellEl) {
+          const collapsed = shellEl.classList.toggle('sidebar-collapsed');
+          localStorage.setItem('pp_sidebar_collapsed', collapsed ? '1' : '0');
+          syncToggleAria();
+          return;
+        }
+        const willOpen = !sidebarEl.classList.contains('open');
+        sidebarEl.classList.toggle('open', willOpen);
+        if (overlay) overlay.classList.toggle('open', willOpen);
+        syncToggleAria();
       });
     }
     if (closeBtn) closeBtn.addEventListener('click', closeSidebar);
     if (overlay) overlay.addEventListener('click', closeSidebar);
+    if (sidebarEl) {
+      sidebarEl.querySelectorAll('.sidebar-link').forEach((link) => {
+        link.addEventListener('click', () => {
+          if (!isDesktopViewport()) closeSidebar();
+        });
+      });
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && sidebarEl && sidebarEl.classList.contains('open')) {
+        closeSidebar();
+      }
+    });
+    window.addEventListener('resize', () => {
+      if (isDesktopViewport() && sidebarEl && sidebarEl.classList.contains('open')) {
+        closeSidebar();
+      } else {
+        syncToggleAria();
+      }
+    });
 
     // Topbar quick search
     const topSearchForm = document.getElementById('topbar-search-form');
@@ -405,23 +519,56 @@
       if (profileDropdown) profileDropdown.classList.remove('open');
     });
 
+    const notifListEl = document.getElementById('notif-dropdown-list');
+    if (notifListEl && user) {
+      notifListEl.addEventListener('click', async (e) => {
+        const item = e.target.closest('[data-notif-id]');
+        if (!item) return;
+        const notifId = item.getAttribute('data-notif-id');
+        if (!notifId || !item.classList.contains('unread')) return;
+        try {
+          await S.markNotificationRead(notifId);
+          item.classList.remove('unread');
+          const remaining = notifListEl.querySelectorAll('.dropdown-item.unread').length;
+          const badge = document.getElementById('notif-unread-badge');
+          if (badge) {
+            if (remaining > 0) badge.textContent = remaining;
+            else badge.remove();
+          }
+        } catch {
+          // Ignore mark-read failure on navigation
+        }
+      });
+    }
+
     const markReadBtn = document.getElementById('mark-notifs-read-btn');
     if (markReadBtn && user) {
-      markReadBtn.addEventListener('click', (e) => {
+      markReadBtn.addEventListener('click', async (e) => {
         e.stopPropagation();
-        S.markAllNotificationsRead(user.id);
-        const badge = document.getElementById('notif-unread-badge');
-        if (badge) badge.remove();
-        document.querySelectorAll('#notif-dropdown-list .dropdown-item').forEach((el) => {
-          el.classList.remove('unread');
-        });
-        showToast('All notifications marked as read.', 'success');
+        const unreadItems = Array.from(
+          document.querySelectorAll('#notif-dropdown-list .dropdown-item.unread[data-notif-id]')
+        );
+        if (unreadItems.length === 0) {
+          showToast('All notifications are already read.', 'info');
+          return;
+        }
+        try {
+          await Promise.all(
+            unreadItems.map((el) => S.markNotificationRead(el.getAttribute('data-notif-id')))
+          );
+          unreadItems.forEach((el) => el.classList.remove('unread'));
+          const badge = document.getElementById('notif-unread-badge');
+          if (badge) badge.remove();
+          showToast('All notifications marked as read.', 'success');
+        } catch (err) {
+          showToast((err && err.message) || 'Failed to mark notifications as read.', 'error');
+        }
       });
     }
 
     // Logout handlers
-    const handleLogout = () => {
-      S.clearUserSession();
+    const handleLogout = async () => {
+      await S.logoutUser();
       showToast('You have been logged out.', 'success');
       setTimeout(() => {
         window.location.href = 'login.html';
@@ -482,64 +629,124 @@
     return modal;
   }
 
+  function extractFilenameFromDisposition(disposition, fallbackName) {
+    if (!disposition) return fallbackName;
+    const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+    if (utf8Match && utf8Match[1]) {
+      try {
+        return decodeURIComponent(utf8Match[1].trim());
+      } catch {
+        // fallback below
+      }
+    }
+    const asciiMatch = disposition.match(/filename="?([^";]+)"?/i);
+    if (asciiMatch && asciiMatch[1]) {
+      return asciiMatch[1].trim();
+    }
+    return fallbackName;
+  }
+
+  function revokePreviewIframeUrl(modal) {
+    if (!modal) return;
+    const iframe = modal.querySelector('iframe');
+    if (iframe && iframe.dataset.objUrl) {
+      URL.revokeObjectURL(iframe.dataset.objUrl);
+      delete iframe.dataset.objUrl;
+    }
+  }
+
   async function previewResource(resourceId) {
-    const resource = S.getAllResources().find((r) => r.id === resourceId);
-    if (!resource) {
-      showToast('Resource not found.', 'error');
+    const currentUser = await S.fetchCurrentUser();
+    if (!currentUser) {
+      showToast('Please log in to preview academic resources.', 'warning');
+      setTimeout(() => {
+        const page = window.location.pathname.split('/').pop() || 'resources.html';
+        window.location.href = `login.html?redirect=${encodeURIComponent(page)}`;
+      }, 450);
       return;
     }
 
     const modal = ensurePreviewModal();
-    document.getElementById('pp-preview-title').textContent = resource.title;
-    document.getElementById('pp-preview-subtitle').textContent =
-      `${resource.subject} • Sem ${resource.semester} • ${resource.department} • Uploaded by ${resource.uploadedByName}`;
+    revokePreviewIframeUrl(modal);
 
+    const titleEl = document.getElementById('pp-preview-title');
+    const subEl = document.getElementById('pp-preview-subtitle');
     const bodyEl = document.getElementById('pp-preview-body');
-    let previewAreaHTML = '';
+    const dlBtn = document.getElementById('pp-preview-download-btn');
 
-    if (resource.hasStoredBlob) {
-      try {
-        const record = await S.FileVault.getFileBlob(resource.id);
-        if (record && record.blob) {
-          const isPdf =
-            resource.fileType === 'PDF' ||
-            (record.type && record.type.includes('pdf'));
-          if (isPdf) {
-            const url = URL.createObjectURL(record.blob);
-            previewAreaHTML = `
-              <div class="preview-box">
-                <iframe class="preview-iframe" src="${url}" data-obj-url="${url}" title="PDF Preview"></iframe>
-              </div>
-            `;
-          } else {
-            previewAreaHTML = `
-              <div class="preview-box">
-                <div style="display:flex; align-items:center; gap:12px;">
-                  <i class="fa-solid fa-file-lines" style="font-size:2rem; color:var(--primary-red);"></i>
-                  <div>
-                    <strong>${S.escapeHTML(record.name)}</strong>
-                    <div class="form-hint">Stored in browser IndexedDB (${S.formatFileSize(record.size)}). Click Download File to open ${S.escapeHTML(resource.fileType)} in your viewer.</div>
-                  </div>
-                </div>
-              </div>
-            `;
-          }
-        }
-      } catch (err) {
-        console.warn('IndexedDB preview fallback:', err);
-      }
+    titleEl.textContent = 'Loading Resource Preview...';
+    subEl.textContent = '';
+    bodyEl.innerHTML = `
+      <div class="preview-box" style="text-align:center; padding:36px;">
+        <i class="fa-solid fa-spinner fa-spin" style="font-size:1.6rem; color:var(--primary-red); margin-bottom:10px;"></i>
+        <div style="color:var(--text-secondary);">Fetching resource details...</div>
+      </div>
+    `;
+    if (dlBtn) {
+      dlBtn.disabled = true;
+      dlBtn.innerHTML = '<i class="fa-solid fa-download"></i> Download File';
     }
+    modal.classList.add('open');
 
-    if (!previewAreaHTML) {
-      previewAreaHTML = `
-        <div class="preview-box">
-          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; gap:10px; flex-wrap:wrap;">
-            <span class="badge badge-dark"><i class="fa-solid fa-file"></i> ${S.escapeHTML(resource.fileName)} (${S.formatFileSize(resource.fileSize)})</span>
-            <span class="badge badge-gray">Demonstration Outline Preview</span>
-          </div>
-          <pre style="white-space:pre-wrap; font-family:var(--font-body); font-size:0.9rem; color:var(--text-primary); background:var(--white); padding:16px; border-radius:8px; border:1px solid var(--border-color); line-height:1.6;">${S.escapeHTML(resource.previewSummary || resource.description)}</pre>
+    let resource = null;
+    try {
+      resource = await S.fetchResourceById(resourceId);
+    } catch (err) {
+      const msg = (err && err.message) || 'Failed to load resource.';
+      titleEl.textContent = 'Preview Unavailable';
+      bodyEl.innerHTML = `
+        <div class="preview-box" style="text-align:center; padding:28px;">
+          <i class="fa-solid fa-circle-exclamation" style="font-size:1.8rem; color:var(--primary-red); margin-bottom:10px;"></i>
+          <p style="color:var(--text-primary); margin:0;">${S.escapeHTML(msg)}</p>
         </div>
       `;
+      showToast(msg, 'error');
+      return;
+    }
+
+    if (!resource) {
+      titleEl.textContent = 'Resource Not Found';
+      bodyEl.innerHTML = `
+        <div class="preview-box" style="text-align:center; padding:28px;">
+          <p style="margin:0;">Resource not found.</p>
+        </div>
+      `;
+      showToast('Resource not found.', 'error');
+      return;
+    }
+
+    titleEl.textContent = resource.title;
+    subEl.textContent = `${resource.subject} • Sem ${resource.semester} • ${resource.department} • Uploaded by ${resource.uploadedByName}`;
+
+    let previewAreaHTML = '';
+    try {
+      const { blob } = await S.fetchResourcePreviewBlob(resource.id);
+      const url = URL.createObjectURL(blob);
+      previewAreaHTML = `
+        <div class="preview-box">
+          <iframe class="preview-iframe" src="${url}" data-obj-url="${url}" title="PDF Preview"></iframe>
+        </div>
+      `;
+    } catch (err) {
+      const status = err && err.status;
+      const msg =
+        status === 415
+          ? `Inline browser preview is only supported for PDF files (${S.escapeHTML(resource.fileType)}). Click Download File below to view it.`
+          : (err && err.message) || 'Preview is unavailable for this file.';
+      previewAreaHTML = `
+        <div class="preview-box">
+          <div style="display:flex; align-items:center; gap:12px;">
+            <i class="fa-solid fa-file-lines" style="font-size:2rem; color:var(--primary-red);"></i>
+            <div>
+              <strong>${S.escapeHTML(resource.fileName)} (${S.formatFileSize(resource.fileSize)})</strong>
+              <div class="form-hint" style="margin-top:4px;">${S.escapeHTML(msg)}</div>
+            </div>
+          </div>
+        </div>
+      `;
+      if (status && status !== 415) {
+        showToast(msg, 'error');
+      }
     }
 
     bodyEl.innerHTML = `
@@ -561,89 +768,53 @@
       ${previewAreaHTML}
     `;
 
-    document.getElementById('pp-preview-download-btn').onclick = () => {
-      downloadResource(resource.id);
-    };
-
-    modal.classList.add('open');
+    if (dlBtn) {
+      dlBtn.disabled = false;
+      dlBtn.onclick = () => {
+        downloadResource(resource.id);
+      };
+    }
   }
 
   async function downloadResource(resourceId) {
-    const resources = S.getAllResources();
-    const resource = resources.find((r) => r.id === resourceId);
-    if (!resource) {
-      showToast('Resource not found.', 'error');
+    const currentUser = await S.fetchCurrentUser();
+    if (!currentUser) {
+      showToast('Please log in to download academic resources.', 'warning');
+      setTimeout(() => {
+        window.location.href = 'login.html?redirect=resources.html';
+      }, 450);
       return;
     }
 
-    let blob = null;
-    let downloadName = resource.fileName || `${resource.title}.txt`;
+    try {
+      const { blob, contentDisposition } = await S.fetchResourceDownloadBlob(resourceId);
+      const downloadName = extractFilenameFromDisposition(
+        contentDisposition,
+        `resource_${resourceId}`
+      );
 
-    if (resource.hasStoredBlob) {
-      try {
-        const record = await S.FileVault.getFileBlob(resource.id);
-        if (record && record.blob) {
-          blob = record.blob;
-          downloadName = record.name || downloadName;
-        }
-      } catch (err) {
-        console.warn('IndexedDB download fallback:', err);
-      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = downloadName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      showToast(`Downloading "${downloadName}"`, 'success');
+      setTimeout(() => {
+        document.dispatchEvent(new CustomEvent('pp:resources-updated'));
+      }, 200);
+    } catch (err) {
+      showToast((err && err.message) || 'Failed to download resource.', 'error');
     }
-
-    if (!blob) {
-      const content = [
-        'PEER PORTAL — ACADEMIC RESOURCE DEMONSTRATION FILE',
-        '==================================================',
-        `Title:       ${resource.title}`,
-        `Subject:     ${resource.subject}`,
-        `Category:    ${resource.category}`,
-        `Department:  ${resource.department} (Semester ${resource.semester})`,
-        `Uploaded By: ${resource.uploadedByName}`,
-        `Upload Date: ${resource.uploadDate}`,
-        '',
-        'DESCRIPTION',
-        '-----------',
-        resource.description,
-        '',
-        'RESOURCE OUTLINE / NOTES',
-        '------------------------',
-        resource.previewSummary || resource.description,
-        '',
-        '(Note: Seeded sample resources export a study-outline summary file; files uploaded via Upload Resource store and download the actual binary file via IndexedDB.)'
-      ].join('\n');
-
-      blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-      downloadName = downloadName.replace(/\.(pdf|docx?|pptx?)$/i, '') + '_StudyOutline.txt';
-    }
-
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = downloadName;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-
-    // Increment download counter in localStorage
-    S.updateData(
-      S.STORAGE_KEYS.RESOURCES,
-      (list) =>
-        (list || []).map((r) =>
-          r.id === resourceId ? { ...r, downloads: (r.downloads || 0) + 1 } : r
-        ),
-      []
-    );
-
-    showToast(`Downloading "${downloadName}"`, 'success');
-    document.dispatchEvent(new CustomEvent('pp:resources-updated'));
   }
 
   /* --------------------------------------------------------------------------
      Home Page Initialization (index.html)
      -------------------------------------------------------------------------- */
-  function initHomePage() {
+  async function initHomePage() {
     const statsEls = {
       resources: document.getElementById('home-stat-resources'),
       students: document.getElementById('home-stat-students'),
@@ -653,80 +824,123 @@
 
     if (!statsEls.resources) return;
 
-    const students = S.getAllStudents();
-    const resources = S.getAllResources().filter((r) => r.visibility !== 'Private');
-    const connections = S.getConnections().filter((c) => c.status === 'accepted');
+    // Reset placeholder numbers while loading from backend
+    statsEls.resources.textContent = '0';
+    statsEls.students.textContent = '0';
+    statsEls.skills.textContent = '0';
+    statsEls.connections.textContent = '0';
 
-    const uniqueSkills = new Set();
-    students.forEach((st) => {
-      S.getCombinedSkills(st).forEach((_, k) => uniqueSkills.add(k));
-    });
+    const [currentUser, publicStats, categories] = await Promise.all([
+      S.fetchCurrentUser(),
+      S.fetchPublicStats().catch(() => null),
+      S.fetchCategories().catch(() => null)
+    ]);
 
-    statsEls.resources.textContent = resources.length;
-    statsEls.students.textContent = students.length;
-    statsEls.skills.textContent = uniqueSkills.size;
-    statsEls.connections.textContent = connections.length + 24;
-
-    // Render 6 Academic Resource Categories
-    const catGrid = document.getElementById('home-categories-grid');
-    if (catGrid) {
-      const categories = S.getActiveCategories().slice(0, 6);
-      catGrid.innerHTML = categories
-        .map(
-          (cat) => `
-          <article class="card card-hover" style="display:flex; flex-direction:column;">
-            <div class="icon-box"><i class="fa-solid ${S.escapeHTML(cat.icon || 'fa-book')}"></i></div>
-            <h3 style="font-size:1.15rem; margin-bottom:8px;">${S.escapeHTML(cat.name)}</h3>
-            <p style="color:var(--text-secondary); font-size:0.92rem; margin-bottom:20px; flex:1;">
-              ${S.escapeHTML(cat.description)}
-            </p>
-            <a href="resources.html?category=${encodeURIComponent(cat.name)}" class="btn btn-outline-red btn-sm" style="align-self:flex-start;">
-              Explore <i class="fa-solid fa-arrow-right"></i>
-            </a>
-          </article>
-        `
-        )
-        .join('');
+    if (publicStats) {
+      statsEls.resources.textContent = publicStats.totalResources ?? 0;
+      statsEls.students.textContent = publicStats.totalStudents ?? 0;
+      statsEls.skills.textContent = publicStats.totalSkills ?? 0;
+      statsEls.connections.textContent = publicStats.totalConnections ?? 0;
     }
 
-    // Render Sample Peer Connect Cards (3 students)
-    const peersGrid = document.getElementById('home-peers-grid');
-    if (peersGrid) {
-      const samplePeers = students.slice(0, 3);
-      peersGrid.innerHTML = samplePeers
-        .map((st) => {
-          const skills = [...(st.programmingLanguages || []), ...(st.technicalSkills || [])].slice(0, 4);
-          const interests = (st.interests || []).slice(0, 2);
-          return `
-            <article class="card card-hover" style="display:flex; flex-direction:column; gap:14px;">
-              <div style="display:flex; align-items:center; gap:12px;">
-                ${renderAvatarHTML(st, 'avatar-md')}
-                <div>
-                  <h3 style="font-size:1.06rem;">${S.escapeHTML(st.fullName)}</h3>
-                  <div style="font-size:0.82rem; color:var(--text-secondary);">
-                    ${S.escapeHTML(st.department)} • Semester ${S.escapeHTML(st.semester)}
-                  </div>
-                </div>
-              </div>
-              <div>
-                <div class="peer-block-label">Technical Skills</div>
-                <div class="tag-list">
-                  ${skills.map((sk) => `<span class="skill-tag">${S.escapeHTML(sk)}</span>`).join('')}
-                </div>
-              </div>
-              <div>
-                <div class="peer-block-label">Interests</div>
-                <div class="tag-list">
-                  ${interests.map((it) => `<span class="badge badge-red">${S.escapeHTML(it)}</span>`).join('')}
-                </div>
-              </div>
-              <a href="profile.html?id=${encodeURIComponent(st.id)}" class="btn btn-secondary btn-sm" style="margin-top:auto;">
-                View Profile <i class="fa-solid fa-arrow-up-right-from-square"></i>
+    // Render up to 6 Active Resource Categories from backend
+    const catGrid = document.getElementById('home-categories-grid');
+    if (catGrid) {
+      if (!categories) {
+        catGrid.innerHTML = `
+          <div class="card" style="grid-column: 1 / -1; text-align:center; padding:28px;">
+            <p style="color:var(--text-secondary); margin:0;">Unable to load resource categories right now.</p>
+          </div>
+        `;
+      } else {
+        catGrid.innerHTML = categories
+          .slice(0, 6)
+          .map(
+            (cat) => `
+            <article class="card card-hover" style="display:flex; flex-direction:column;">
+              <div class="icon-box"><i class="fa-solid ${S.escapeHTML(cat.icon || 'fa-book')}"></i></div>
+              <h3 style="font-size:1.15rem; margin-bottom:8px;">${S.escapeHTML(cat.name)}</h3>
+              <p style="color:var(--text-secondary); font-size:0.92rem; margin-bottom:20px; flex:1;">
+                ${S.escapeHTML(cat.description)}
+              </p>
+              <a href="resources.html?category=${encodeURIComponent(cat.name)}" class="btn btn-outline-red btn-sm" style="align-self:flex-start;">
+                Explore <i class="fa-solid fa-arrow-right"></i>
               </a>
             </article>
+          `
+          )
+          .join('');
+      }
+    }
+
+    // Render Sample Peer Connect Cards only for authenticated students; guests see a login prompt
+    const peersGrid = document.getElementById('home-peers-grid');
+    if (peersGrid) {
+      if (!currentUser || currentUser.role !== 'student') {
+        peersGrid.innerHTML = `
+          <div class="card" style="grid-column: 1 / -1; text-align:center; padding:32px;">
+            <div class="icon-box" style="margin:0 auto 14px;"><i class="fa-solid fa-lock"></i></div>
+            <h3 style="font-size:1.15rem; margin-bottom:8px;">Student Profiles &amp; Peer Discovery Require Sign In</h3>
+            <p style="color:var(--text-secondary); font-size:0.92rem; max-width:520px; margin:0 auto 18px;">
+              Sign in or create a student account to view peer profiles, skill matches, and send collaboration requests.
+            </p>
+            <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+              <a href="login.html" class="btn btn-primary btn-sm">Student Login</a>
+              <a href="signup.html" class="btn btn-outline btn-sm">Create Account</a>
+            </div>
+          </div>
+        `;
+      } else {
+        let samplePeers = [];
+        try {
+          samplePeers = (await S.fetchPeerSuggestions()).slice(0, 3);
+        } catch {
+          samplePeers = [];
+        }
+
+        if (samplePeers.length === 0) {
+          peersGrid.innerHTML = `
+            <div class="card" style="grid-column: 1 / -1; text-align:center; padding:28px;">
+              <p style="color:var(--text-secondary); margin:0;">No peer suggestions available yet. Explore Peer Connect to discover students.</p>
+            </div>
           `;
-        })
-        .join('');
+        } else {
+          peersGrid.innerHTML = samplePeers
+            .map((st) => {
+              const skills = [...(st.programmingLanguages || []), ...(st.technicalSkills || [])].slice(0, 4);
+              const interests = (st.interests || []).slice(0, 2);
+              return `
+                <article class="card card-hover" style="display:flex; flex-direction:column; gap:14px;">
+                  <div style="display:flex; align-items:center; gap:12px;">
+                    ${renderAvatarHTML(st, 'avatar-md')}
+                    <div>
+                      <h3 style="font-size:1.06rem;">${S.escapeHTML(st.fullName)}</h3>
+                      <div style="font-size:0.82rem; color:var(--text-secondary);">
+                        ${S.escapeHTML(st.department)} • Semester ${S.escapeHTML(st.semester)}
+                      </div>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="peer-block-label">Technical Skills</div>
+                    <div class="tag-list">
+                      ${skills.map((sk) => `<span class="skill-tag">${S.escapeHTML(sk)}</span>`).join('')}
+                    </div>
+                  </div>
+                  <div>
+                    <div class="peer-block-label">Interests</div>
+                    <div class="tag-list">
+                      ${interests.map((it) => `<span class="badge badge-red">${S.escapeHTML(it)}</span>`).join('')}
+                    </div>
+                  </div>
+                  <a href="profile.html?id=${encodeURIComponent(st.id)}" class="btn btn-secondary btn-sm" style="margin-top:auto;">
+                    View Profile <i class="fa-solid fa-arrow-up-right-from-square"></i>
+                  </a>
+                </article>
+              `;
+            })
+            .join('');
+        }
+      }
     }
   }
 
