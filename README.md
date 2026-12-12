@@ -323,6 +323,13 @@ Get-ChildItem -Path "Frontend\js\*.js" | ForEach-Object { node --check $_.FullNa
 
 ---
 
-## 14. Contributors
+## 14. Team Members & Contributors
 
-- **Project Owner / Developer:** [Kolli Sai Siddu](https://github.com/kollisaisiddu21-dev) — Full-stack design, Backend API, TiDB Cloud & Supabase Storage integration, and Vercel deployment.
+Peer Connect was developed collaboratively by the following four-member team:
+
+| Sl. No. | Roll No. | Name | USN | Scrum Role |
+| --- | --- | --- | --- | --- |
+| 1 | 650 | Raksha Patil | 01FE25BCS408 | Scrum Master / Frontend Developer |
+| 2 | 646 | Ritesh Kumar | 01FE25BCS402 | Frontend Developer |
+| 3 | 664 | Vedant Kadlaskar | 01FE25BCS424 | Backend Developer / QA Engineer |
+| 4 | 658 | Kolli Sai Siddu | 01FE25BCS418 | Backend Developer / Lead Developer |
