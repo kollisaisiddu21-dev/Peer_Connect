@@ -125,9 +125,7 @@
         const params = new URLSearchParams(window.location.search);
         const defaultTarget = user && user.role === 'admin' ? 'admin.html' : 'dashboard.html';
         const redirect = params.get('redirect') || defaultTarget;
-        setTimeout(() => {
-          window.location.href = redirect;
-        }, 450);
+        window.location.href = redirect;
       } catch (err) {
         errForm.textContent = (err && err.message) || 'Invalid Email/USN or password.';
         UI.showToast(errForm.textContent, 'error');
