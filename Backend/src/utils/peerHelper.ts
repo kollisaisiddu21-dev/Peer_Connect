@@ -1,5 +1,6 @@
 import { RowDataPacket } from 'mysql2';
 import pool from '../config/db.js';
+import { buildAvatarUrl } from './avatarHelper.js';
 
 export interface PublicPeerProfile {
   id: number;
@@ -103,7 +104,7 @@ export async function hydratePublicProfiles(
     academicYear: row.academic_year,
     learningGoals: row.learning_goals || '',
     about: row.about || '',
-    avatar: row.avatar_path || '',
+    avatar: buildAvatarUrl(row.id, row.avatar_path),
     programmingLanguages: langsByUser.get(row.id) || [],
     technicalSkills: techByUser.get(row.id) || [],
     interests: interestsByUser.get(row.id) || [],

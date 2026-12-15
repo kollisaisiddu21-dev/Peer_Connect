@@ -5,6 +5,13 @@ export interface AuthTokenPayload {
   role: 'student' | 'admin';
 }
 
+export interface AvatarUploadTokenPayload {
+  purpose: 'register-avatar';
+  objectPath: string;
+  email: string;
+  usn: string;
+}
+
 function getJwtSecret(): string {
   const secret = process.env.JWT_SECRET;
   if (!secret) {
@@ -38,6 +45,41 @@ export function verifyAuthToken(token: string): AuthTokenPayload | null {
     return {
       userId: decoded.userId,
       role: decoded.role,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Signs a short-lived token authorizing a registration avatar upload path for a specific email + USN.
+ */
+export function signAvatarUploadToken(
+  payload: AvatarUploadTokenPayload,
+  expiresIn: SignOptions['expiresIn'] = '10m'
+): string {
+  return jwt.sign(payload, getJwtSecret(), { expiresIn });
+}
+
+/**
+ * Verifies a registration avatar upload token and returns its payload or null.
+ */
+export function verifyAvatarUploadToken(token: string): AvatarUploadTokenPayload | null {
+  try {
+    const decoded = jwt.verify(token, getJwtSecret()) as jwt.JwtPayload;
+    if (
+      decoded.purpose !== 'register-avatar' ||
+      typeof decoded.objectPath !== 'string' ||
+      typeof decoded.email !== 'string' ||
+      typeof decoded.usn !== 'string'
+    ) {
+      return null;
+    }
+    return {
+      purpose: 'register-avatar',
+      objectPath: decoded.objectPath,
+      email: decoded.email,
+      usn: decoded.usn,
     };
   } catch {
     return null;

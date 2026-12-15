@@ -7,6 +7,7 @@ import {
   requireRole,
   requireSuperAdmin,
 } from '../middleware/auth.middleware.js';
+import { buildAvatarUrl } from '../utils/avatarHelper.js';
 
 const router = Router();
 
@@ -745,6 +746,7 @@ interface StudentAdminRow extends RowDataPacket {
   usn: string;
   department: string;
   semester: number;
+  avatar_path: string | null;
 }
 
 /**
@@ -766,7 +768,7 @@ router.get('/students', async (req: AuthenticatedRequest, res: Response) => {
   try {
     const [rows] = await pool.query<StudentAdminRow[]>(
       `SELECT u.id, u.full_name, u.email, u.is_active, u.created_at,
-              sp.usn, sp.department, sp.semester
+              sp.usn, sp.department, sp.semester, sp.avatar_path
        FROM users u
        JOIN student_profiles sp ON sp.user_id = u.id
        WHERE u.role = 'student' ${searchWhere}
@@ -784,6 +786,7 @@ router.get('/students', async (req: AuthenticatedRequest, res: Response) => {
         usn: s.usn,
         department: s.department,
         semester: String(s.semester),
+        avatar: buildAvatarUrl(s.id, s.avatar_path),
         isActive: Boolean(s.is_active),
         status: s.is_active ? 'Active' : 'Blocked',
         joinedAt: s.created_at,

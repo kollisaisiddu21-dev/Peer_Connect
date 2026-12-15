@@ -12,8 +12,10 @@
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/auth.css">
   <link rel="stylesheet" href="css/responsive.css">
+  <link rel="stylesheet" href="css/loader.css">
 </head>
 <body data-auth-page="signup">
+  <script src="js/loader.js"></script>
 
   <div class="auth-page">
     <!-- Left Brand Column -->
@@ -71,12 +73,24 @@
               <div class="avatar avatar-md" id="signup-avatar-preview">PP</div>
               <div>
                 <input type="file" id="signup-avatar-input" accept="image/png,image/jpeg,image/webp" class="hidden">
-                <label for="signup-avatar-input" class="btn btn-outline btn-sm" style="cursor:pointer;">
-                  <i class="fa-solid fa-camera"></i> Choose Image
-                </label>
-                <div class="form-hint" style="margin-top:4px;">PNG, JPG or WebP. Stored locally in your profile.</div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                  <label for="signup-avatar-input" class="btn btn-outline btn-sm" id="signup-avatar-label" style="cursor:pointer;">
+                    <i class="fa-solid fa-camera"></i> Choose Image
+                  </label>
+                  <button type="button" id="signup-avatar-remove-btn" class="btn btn-ghost btn-sm hidden" style="color:var(--primary-red);">
+                    <i class="fa-solid fa-xmark"></i> Remove
+                  </button>
+                </div>
+                <div class="form-hint" id="signup-avatar-hint" style="margin-top:4px;">PNG, JPG, JPEG or WebP (max 5 MB). Saved securely to your account.</div>
+                <div id="signup-avatar-progress" class="hidden" style="margin-top:6px; max-width:240px;">
+                  <div style="height:5px; border-radius:999px; background:var(--border-color); overflow:hidden;">
+                    <div id="signup-avatar-progress-bar" style="height:100%; width:0%; background:var(--primary-red); transition:width 0.15s ease;"></div>
+                  </div>
+                  <div id="signup-avatar-progress-text" style="font-size:0.74rem; color:var(--text-secondary); margin-top:3px;">Uploading photo... 0%</div>
+                </div>
               </div>
             </div>
+            <div class="error-text" id="err-avatar"></div>
           </div>
 
           <div class="form-grid-2">

@@ -31,38 +31,44 @@
     let latestDashboardData = null;
 
     async function syncAuthView() {
-      const user = await S.fetchCurrentUser();
-      const errEl = document.getElementById('admin-login-error');
+      const loader = window.PeerPortalLoader;
+      if (loader) loader.holdInitialLoad('admin-init');
+      try {
+        const user = await S.fetchCurrentUser();
+        const errEl = document.getElementById('admin-login-error');
 
-      if (user && user.role === 'admin') {
-        currentAdminUser = user;
-        gate.classList.add('hidden');
-        shell.classList.remove('hidden');
+        if (user && user.role === 'admin') {
+          currentAdminUser = user;
+          gate.classList.add('hidden');
+          shell.classList.remove('hidden');
 
-        if (adminNavBtn) {
-          if (user.isSuperAdmin) {
-            adminNavBtn.classList.remove('hidden');
-          } else {
-            adminNavBtn.classList.add('hidden');
-            if (currentTab === 'admins') currentTab = 'overview';
+          if (adminNavBtn) {
+            if (user.isSuperAdmin) {
+              adminNavBtn.classList.remove('hidden');
+            } else {
+              adminNavBtn.classList.add('hidden');
+              if (currentTab === 'admins') currentTab = 'overview';
+            }
+          }
+
+          if (roleBadge) {
+            roleBadge.innerHTML = user.isSuperAdmin
+              ? '<i class="fa-solid fa-crown"></i> Super Admin'
+              : '<i class="fa-solid fa-shield-halved"></i> Admin';
+          }
+
+          await renderAll();
+        } else {
+          currentAdminUser = null;
+          gate.classList.remove('hidden');
+          shell.classList.add('hidden');
+          if (adminNavBtn) adminNavBtn.classList.add('hidden');
+          if (user && user.role !== 'admin' && errEl && !errEl.textContent) {
+            errEl.textContent = 'Access denied: administrator privileges are required.';
           }
         }
-
-        if (roleBadge) {
-          roleBadge.innerHTML = user.isSuperAdmin
-            ? '<i class="fa-solid fa-crown"></i> Super Admin'
-            : '<i class="fa-solid fa-shield-halved"></i> Admin';
-        }
-
-        await renderAll();
-      } else {
-        currentAdminUser = null;
-        gate.classList.remove('hidden');
-        shell.classList.add('hidden');
-        if (adminNavBtn) adminNavBtn.classList.add('hidden');
-        if (user && user.role !== 'admin' && errEl && !errEl.textContent) {
-          errEl.textContent = 'Access denied: administrator privileges are required.';
-        }
+      } finally {
+        if (loader) loader.releaseInitialLoad('admin-init');
       }
     }
 
