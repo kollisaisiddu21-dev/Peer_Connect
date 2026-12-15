@@ -119,78 +119,103 @@
   }
 
   /* --------------------------------------------------------------------------
-     Avatar Renderer Helper
+     Avatar Renderer Helper (with graceful broken-image fallback to initials)
      -------------------------------------------------------------------------- */
+  document.addEventListener(
+    'error',
+    (e) => {
+      const img = e.target;
+      if (!img || img.tagName !== 'IMG' || !img.hasAttribute('data-avatar-fallback')) return;
+      const box = img.closest('.avatar');
+      if (!box) return;
+      const initials = box.getAttribute('data-avatar-initials') || 'PP';
+      box.textContent = initials;
+    },
+    true
+  );
+
   function renderAvatarHTML(student, sizeClass = '') {
     const name = student ? student.fullName : 'Guest';
-    if (student && student.avatar) {
-      return `<div class="avatar ${sizeClass}"><img src="${S.escapeHTML(student.avatar)}" alt="${S.escapeHTML(name)}"></div>`;
+    const initials = S.getInitials(name);
+    const resolvedAvatar = student && student.avatar && typeof S.resolveAvatarUrl === 'function'
+      ? S.resolveAvatarUrl(student.avatar)
+      : (student && student.avatar) || '';
+
+    if (resolvedAvatar) {
+      return `<div class="avatar ${sizeClass}" data-avatar-initials="${S.escapeHTML(initials)}"><img src="${S.escapeHTML(resolvedAvatar)}" alt="${S.escapeHTML(name)}" data-avatar-fallback="1"></div>`;
     }
-    return `<div class="avatar ${sizeClass}">${S.escapeHTML(S.getInitials(name))}</div>`;
+    return `<div class="avatar ${sizeClass}" data-avatar-initials="${S.escapeHTML(initials)}">${S.escapeHTML(initials)}</div>`;
   }
 
   /* --------------------------------------------------------------------------
      Public Navbar (index.html, about.html)
      -------------------------------------------------------------------------- */
   async function initPublicNavbar() {
-    const hamburger = document.getElementById('hamburger-btn');
-    const mobileMenu = document.getElementById('mobile-menu');
+    const loader = global.PeerPortalLoader;
+    if (loader) loader.holdInitialLoad('public-nav');
+    try {
+      const hamburger = document.getElementById('hamburger-btn');
+      const mobileMenu = document.getElementById('mobile-menu');
 
-    if (hamburger && mobileMenu) {
-      hamburger.addEventListener('click', () => {
-        const isOpen = mobileMenu.classList.toggle('open');
-        hamburger.setAttribute('aria-expanded', String(isOpen));
-        hamburger.innerHTML = isOpen
-          ? '<i class="fa-solid fa-xmark"></i>'
-          : '<i class="fa-solid fa-bars"></i>';
-      });
-    }
-
-    // Update nav auth buttons if a user is already signed in via backend session
-    const user = await S.fetchCurrentUser();
-    const navActions = document.getElementById('public-nav-actions');
-    const mobileActions = document.getElementById('mobile-nav-actions');
-    const targetDashboard = user && user.role === 'admin' ? 'admin.html' : 'dashboard.html';
-    const targetLabel = user && user.role === 'admin' ? 'Admin Portal' : 'Dashboard';
-
-    // Hide protected navigation links for guests
-    if (!user) {
-      document
-        .querySelectorAll(
-          '.nav-links a[href="peer-connect.html"], .mobile-menu a[href="peer-connect.html"], .footer-links a[href="peer-connect.html"], .footer-links a[href="upload-resource.html"], .footer-links a[href="bookmarks.html"], .footer-links a[href="dashboard.html"]'
-        )
-        .forEach((link) => {
-          const li = link.closest('li');
-          if (li) li.classList.add('hidden');
-          else link.classList.add('hidden');
-        });
-    }
-
-    if (user && navActions) {
-      navActions.innerHTML = `
-        <a href="${targetDashboard}" class="btn btn-outline btn-sm">
-          <i class="fa-solid fa-gauge-high"></i> ${targetLabel}
-        </a>
-        <button type="button" class="btn btn-primary btn-sm" id="public-logout-btn">
-          <i class="fa-solid fa-right-from-bracket"></i> Logout
-        </button>
-      `;
-      const logoutBtn = document.getElementById('public-logout-btn');
-      if (logoutBtn) {
-        logoutBtn.addEventListener('click', async () => {
-          await S.logoutUser();
-          showToast('Logged out successfully.', 'success');
-          setTimeout(() => {
-            window.location.href = 'index.html';
-          }, 500);
+      if (hamburger && mobileMenu) {
+        hamburger.addEventListener('click', () => {
+          const isOpen = mobileMenu.classList.toggle('open');
+          hamburger.setAttribute('aria-expanded', String(isOpen));
+          hamburger.innerHTML = isOpen
+            ? '<i class="fa-solid fa-xmark"></i>'
+            : '<i class="fa-solid fa-bars"></i>';
         });
       }
-    }
 
-    if (user && mobileActions) {
-      mobileActions.innerHTML = `
-        <a href="${targetDashboard}" class="btn btn-primary btn-block">Go to ${targetLabel} (${S.escapeHTML(user.fullName.split(' ')[0])})</a>
-      `;
+      // Update nav auth buttons if a user is already signed in via backend session
+      const user = await S.fetchCurrentUser();
+      const navActions = document.getElementById('public-nav-actions');
+      const mobileActions = document.getElementById('mobile-nav-actions');
+      const targetDashboard = user && user.role === 'admin' ? 'admin.html' : 'dashboard.html';
+      const targetLabel = user && user.role === 'admin' ? 'Admin Portal' : 'Dashboard';
+
+      // Hide protected navigation links for guests
+      if (!user) {
+        document
+          .querySelectorAll(
+            '.nav-links a[href="peer-connect.html"], .mobile-menu a[href="peer-connect.html"], .footer-links a[href="peer-connect.html"], .footer-links a[href="upload-resource.html"], .footer-links a[href="bookmarks.html"], .footer-links a[href="dashboard.html"]'
+          )
+          .forEach((link) => {
+            const li = link.closest('li');
+            if (li) li.classList.add('hidden');
+            else link.classList.add('hidden');
+          });
+      }
+
+      if (user && navActions) {
+        navActions.innerHTML = `
+          <a href="${targetDashboard}" class="btn btn-outline btn-sm">
+            <i class="fa-solid fa-gauge-high"></i> ${targetLabel}
+          </a>
+          <button type="button" class="btn btn-primary btn-sm" id="public-logout-btn">
+            <i class="fa-solid fa-right-from-bracket"></i> Logout
+          </button>
+        `;
+        const logoutBtn = document.getElementById('public-logout-btn');
+        if (logoutBtn) {
+          logoutBtn.addEventListener('click', async () => {
+            await S.logoutUser();
+            showToast('Logged out successfully.', 'success');
+            setTimeout(() => {
+              if (loader) loader.showPageLoader('Signing out...', { animateIn: true });
+              window.location.href = 'index.html';
+            }, 500);
+          });
+        }
+      }
+
+      if (user && mobileActions) {
+        mobileActions.innerHTML = `
+          <a href="${targetDashboard}" class="btn btn-primary btn-block">Go to ${targetLabel} (${S.escapeHTML(user.fullName.split(' ')[0])})</a>
+        `;
+      }
+    } finally {
+      if (loader) loader.releaseInitialLoad('public-nav');
     }
   }
 
@@ -212,36 +237,45 @@
   let pageshowBound = false;
 
   async function initAppShell(activeNavKey, options = {}) {
-    const appShell = document.querySelector('.app-shell');
-    if (!options.allowGuest && appShell) {
-      appShell.style.visibility = 'hidden';
-    }
+    const loader = global.PeerPortalLoader;
+    let redirecting = false;
+    if (loader) loader.holdInitialLoad('app-shell');
 
-    const user = options.allowGuest ? await S.fetchCurrentUser() : await requireAuth(true);
-    if (!options.allowGuest && !user) return null;
+    try {
+      const appShell = document.querySelector('.app-shell');
+      if (!options.allowGuest && appShell) {
+        appShell.style.visibility = 'hidden';
+      }
 
-    if (appShell) {
-      appShell.style.visibility = 'visible';
-    }
+      const user = options.allowGuest ? await S.fetchCurrentUser() : await requireAuth(true);
+      if (!options.allowGuest && !user) {
+        redirecting = true;
+        return null;
+      }
 
-    // Re-check authentication when restored from browser Back/Forward cache (bfcache)
-    if (!pageshowBound && !options.allowGuest) {
-      pageshowBound = true;
-      window.addEventListener('pageshow', async (event) => {
-        if (event.persisted && appShell) {
-          appShell.style.visibility = 'hidden';
-        }
-        const activeUser = await S.fetchCurrentUser();
-        if (!activeUser) {
-          const page = window.location.pathname.split('/').pop() || 'dashboard.html';
-          window.location.replace(`login.html?redirect=${encodeURIComponent(page)}`);
-          return;
-        }
-        if (appShell) {
-          appShell.style.visibility = 'visible';
-        }
-      });
-    }
+      if (appShell) {
+        appShell.style.visibility = 'visible';
+      }
+
+      // Re-check authentication when restored from browser Back/Forward cache (bfcache)
+      if (!pageshowBound && !options.allowGuest) {
+        pageshowBound = true;
+        window.addEventListener('pageshow', async (event) => {
+          if (event.persisted && appShell) {
+            appShell.style.visibility = 'hidden';
+          }
+          const activeUser = await S.fetchCurrentUser();
+          if (!activeUser) {
+            const page = window.location.pathname.split('/').pop() || 'dashboard.html';
+            window.location.replace(`login.html?redirect=${encodeURIComponent(page)}`);
+            return;
+          }
+          if (appShell) {
+            appShell.style.visibility = 'visible';
+          }
+          if (loader) loader.hidePageLoader(true);
+        });
+      }
 
     const sidebarEl = document.getElementById('app-sidebar');
     const topbarEl = document.getElementById('app-topbar');
@@ -571,6 +605,7 @@
       await S.logoutUser();
       showToast('You have been logged out.', 'success');
       setTimeout(() => {
+        if (loader) loader.showPageLoader('Signing out...', { animateIn: true });
         window.location.href = 'login.html';
       }, 450);
     };
@@ -580,6 +615,9 @@
     if (topbarLogout) topbarLogout.addEventListener('click', handleLogout);
 
     return user;
+    } finally {
+      if (loader && !redirecting) loader.releaseInitialLoad('app-shell');
+    }
   }
 
   /* --------------------------------------------------------------------------
@@ -824,123 +862,130 @@
 
     if (!statsEls.resources) return;
 
-    // Reset placeholder numbers while loading from backend
-    statsEls.resources.textContent = '0';
-    statsEls.students.textContent = '0';
-    statsEls.skills.textContent = '0';
-    statsEls.connections.textContent = '0';
+    const loader = global.PeerPortalLoader;
+    if (loader) loader.holdInitialLoad('home-page');
 
-    const [currentUser, publicStats, categories] = await Promise.all([
-      S.fetchCurrentUser(),
-      S.fetchPublicStats().catch(() => null),
-      S.fetchCategories().catch(() => null)
-    ]);
+    try {
+      // Reset placeholder numbers while loading from backend
+      statsEls.resources.textContent = '0';
+      statsEls.students.textContent = '0';
+      statsEls.skills.textContent = '0';
+      statsEls.connections.textContent = '0';
 
-    if (publicStats) {
-      statsEls.resources.textContent = publicStats.totalResources ?? 0;
-      statsEls.students.textContent = publicStats.totalStudents ?? 0;
-      statsEls.skills.textContent = publicStats.totalSkills ?? 0;
-      statsEls.connections.textContent = publicStats.totalConnections ?? 0;
-    }
+      const [currentUser, publicStats, categories] = await Promise.all([
+        S.fetchCurrentUser(),
+        S.fetchPublicStats().catch(() => null),
+        S.fetchCategories().catch(() => null)
+      ]);
 
-    // Render up to 6 Active Resource Categories from backend
-    const catGrid = document.getElementById('home-categories-grid');
-    if (catGrid) {
-      if (!categories) {
-        catGrid.innerHTML = `
-          <div class="card" style="grid-column: 1 / -1; text-align:center; padding:28px;">
-            <p style="color:var(--text-secondary); margin:0;">Unable to load resource categories right now.</p>
-          </div>
-        `;
-      } else {
-        catGrid.innerHTML = categories
-          .slice(0, 6)
-          .map(
-            (cat) => `
-            <article class="card card-hover" style="display:flex; flex-direction:column;">
-              <div class="icon-box"><i class="fa-solid ${S.escapeHTML(cat.icon || 'fa-book')}"></i></div>
-              <h3 style="font-size:1.15rem; margin-bottom:8px;">${S.escapeHTML(cat.name)}</h3>
-              <p style="color:var(--text-secondary); font-size:0.92rem; margin-bottom:20px; flex:1;">
-                ${S.escapeHTML(cat.description)}
-              </p>
-              <a href="resources.html?category=${encodeURIComponent(cat.name)}" class="btn btn-outline-red btn-sm" style="align-self:flex-start;">
-                Explore <i class="fa-solid fa-arrow-right"></i>
-              </a>
-            </article>
-          `
-          )
-          .join('');
+      if (publicStats) {
+        statsEls.resources.textContent = publicStats.totalResources ?? 0;
+        statsEls.students.textContent = publicStats.totalStudents ?? 0;
+        statsEls.skills.textContent = publicStats.totalSkills ?? 0;
+        statsEls.connections.textContent = publicStats.totalConnections ?? 0;
       }
-    }
 
-    // Render Sample Peer Connect Cards only for authenticated students; guests see a login prompt
-    const peersGrid = document.getElementById('home-peers-grid');
-    if (peersGrid) {
-      if (!currentUser || currentUser.role !== 'student') {
-        peersGrid.innerHTML = `
-          <div class="card" style="grid-column: 1 / -1; text-align:center; padding:32px;">
-            <div class="icon-box" style="margin:0 auto 14px;"><i class="fa-solid fa-lock"></i></div>
-            <h3 style="font-size:1.15rem; margin-bottom:8px;">Student Profiles &amp; Peer Discovery Require Sign In</h3>
-            <p style="color:var(--text-secondary); font-size:0.92rem; max-width:520px; margin:0 auto 18px;">
-              Sign in or create a student account to view peer profiles, skill matches, and send collaboration requests.
-            </p>
-            <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
-              <a href="login.html" class="btn btn-primary btn-sm">Student Login</a>
-              <a href="signup.html" class="btn btn-outline btn-sm">Create Account</a>
-            </div>
-          </div>
-        `;
-      } else {
-        let samplePeers = [];
-        try {
-          samplePeers = (await S.fetchPeerSuggestions()).slice(0, 3);
-        } catch {
-          samplePeers = [];
-        }
-
-        if (samplePeers.length === 0) {
-          peersGrid.innerHTML = `
+      // Render up to 6 Active Resource Categories from backend
+      const catGrid = document.getElementById('home-categories-grid');
+      if (catGrid) {
+        if (!categories) {
+          catGrid.innerHTML = `
             <div class="card" style="grid-column: 1 / -1; text-align:center; padding:28px;">
-              <p style="color:var(--text-secondary); margin:0;">No peer suggestions available yet. Explore Peer Connect to discover students.</p>
+              <p style="color:var(--text-secondary); margin:0;">Unable to load resource categories right now.</p>
             </div>
           `;
         } else {
-          peersGrid.innerHTML = samplePeers
-            .map((st) => {
-              const skills = [...(st.programmingLanguages || []), ...(st.technicalSkills || [])].slice(0, 4);
-              const interests = (st.interests || []).slice(0, 2);
-              return `
-                <article class="card card-hover" style="display:flex; flex-direction:column; gap:14px;">
-                  <div style="display:flex; align-items:center; gap:12px;">
-                    ${renderAvatarHTML(st, 'avatar-md')}
-                    <div>
-                      <h3 style="font-size:1.06rem;">${S.escapeHTML(st.fullName)}</h3>
-                      <div style="font-size:0.82rem; color:var(--text-secondary);">
-                        ${S.escapeHTML(st.department)} • Semester ${S.escapeHTML(st.semester)}
-                      </div>
-                    </div>
-                  </div>
-                  <div>
-                    <div class="peer-block-label">Technical Skills</div>
-                    <div class="tag-list">
-                      ${skills.map((sk) => `<span class="skill-tag">${S.escapeHTML(sk)}</span>`).join('')}
-                    </div>
-                  </div>
-                  <div>
-                    <div class="peer-block-label">Interests</div>
-                    <div class="tag-list">
-                      ${interests.map((it) => `<span class="badge badge-red">${S.escapeHTML(it)}</span>`).join('')}
-                    </div>
-                  </div>
-                  <a href="profile.html?id=${encodeURIComponent(st.id)}" class="btn btn-secondary btn-sm" style="margin-top:auto;">
-                    View Profile <i class="fa-solid fa-arrow-up-right-from-square"></i>
-                  </a>
-                </article>
-              `;
-            })
+          catGrid.innerHTML = categories
+            .slice(0, 6)
+            .map(
+              (cat) => `
+              <article class="card card-hover" style="display:flex; flex-direction:column;">
+                <div class="icon-box"><i class="fa-solid ${S.escapeHTML(cat.icon || 'fa-book')}"></i></div>
+                <h3 style="font-size:1.15rem; margin-bottom:8px;">${S.escapeHTML(cat.name)}</h3>
+                <p style="color:var(--text-secondary); font-size:0.92rem; margin-bottom:20px; flex:1;">
+                  ${S.escapeHTML(cat.description)}
+                </p>
+                <a href="resources.html?category=${encodeURIComponent(cat.name)}" class="btn btn-outline-red btn-sm" style="align-self:flex-start;">
+                  Explore <i class="fa-solid fa-arrow-right"></i>
+                </a>
+              </article>
+            `
+            )
             .join('');
         }
       }
+
+      // Render Sample Peer Connect Cards only for authenticated students; guests see a login prompt
+      const peersGrid = document.getElementById('home-peers-grid');
+      if (peersGrid) {
+        if (!currentUser || currentUser.role !== 'student') {
+          peersGrid.innerHTML = `
+            <div class="card" style="grid-column: 1 / -1; text-align:center; padding:32px;">
+              <div class="icon-box" style="margin:0 auto 14px;"><i class="fa-solid fa-lock"></i></div>
+              <h3 style="font-size:1.15rem; margin-bottom:8px;">Student Profiles &amp; Peer Discovery Require Sign In</h3>
+              <p style="color:var(--text-secondary); font-size:0.92rem; max-width:520px; margin:0 auto 18px;">
+                Sign in or create a student account to view peer profiles, skill matches, and send collaboration requests.
+              </p>
+              <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+                <a href="login.html" class="btn btn-primary btn-sm">Student Login</a>
+                <a href="signup.html" class="btn btn-outline btn-sm">Create Account</a>
+              </div>
+            </div>
+          `;
+        } else {
+          let samplePeers = [];
+          try {
+            samplePeers = (await S.fetchPeerSuggestions()).slice(0, 3);
+          } catch {
+            samplePeers = [];
+          }
+
+          if (samplePeers.length === 0) {
+            peersGrid.innerHTML = `
+              <div class="card" style="grid-column: 1 / -1; text-align:center; padding:28px;">
+                <p style="color:var(--text-secondary); margin:0;">No peer suggestions available yet. Explore Peer Connect to discover students.</p>
+              </div>
+            `;
+          } else {
+            peersGrid.innerHTML = samplePeers
+              .map((st) => {
+                const skills = [...(st.programmingLanguages || []), ...(st.technicalSkills || [])].slice(0, 4);
+                const interests = (st.interests || []).slice(0, 2);
+                return `
+                  <article class="card card-hover" style="display:flex; flex-direction:column; gap:14px;">
+                    <div style="display:flex; align-items:center; gap:12px;">
+                      ${renderAvatarHTML(st, 'avatar-md')}
+                      <div>
+                        <h3 style="font-size:1.06rem;">${S.escapeHTML(st.fullName)}</h3>
+                        <div style="font-size:0.82rem; color:var(--text-secondary);">
+                          ${S.escapeHTML(st.department)} • Semester ${S.escapeHTML(st.semester)}
+                        </div>
+                      </div>
+                    </div>
+                    <div>
+                      <div class="peer-block-label">Technical Skills</div>
+                      <div class="tag-list">
+                        ${skills.map((sk) => `<span class="skill-tag">${S.escapeHTML(sk)}</span>`).join('')}
+                      </div>
+                    </div>
+                    <div>
+                      <div class="peer-block-label">Interests</div>
+                      <div class="tag-list">
+                        ${interests.map((it) => `<span class="badge badge-red">${S.escapeHTML(it)}</span>`).join('')}
+                      </div>
+                    </div>
+                    <a href="profile.html?id=${encodeURIComponent(st.id)}" class="btn btn-secondary btn-sm" style="margin-top:auto;">
+                      View Profile <i class="fa-solid fa-arrow-up-right-from-square"></i>
+                    </a>
+                  </article>
+                `;
+              })
+              .join('');
+          }
+        }
+      }
+    } finally {
+      if (loader) loader.releaseInitialLoad('home-page');
     }
   }
 

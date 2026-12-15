@@ -26,6 +26,21 @@ function requireEnv(name: string): string {
 }
 
 /**
+ * Returns true if Supabase Storage credentials and bucket are configured
+ * (non-empty and not placeholder template values).
+ */
+export function isStorageConfigured(): boolean {
+  const url = (process.env.SUPABASE_URL || '').trim();
+  const key = (process.env.SUPABASE_SECRET_KEY || '').trim();
+  const bucket = (process.env.SUPABASE_BUCKET || '').trim();
+  if (!url || !key || !bucket) return false;
+  if (url.includes('your-project-ref') || key.includes('your-supabase-secret-key')) {
+    return false;
+  }
+  return true;
+}
+
+/**
  * Returns the configured private Supabase Storage bucket name.
  */
 export function getStorageBucket(): string {

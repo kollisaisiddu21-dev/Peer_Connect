@@ -77,43 +77,71 @@
       }
     }
 
+    const loader = global.PeerPortalLoader;
+    const loaderToken =
+      loader && options.trackLoader !== false
+        ? loader.beginRequest(options.loaderLabel || 'Loading...')
+        : null;
+
+    const timeoutMs = typeof options.timeoutMs === 'number' ? options.timeoutMs : 20000;
+    const controller = !options.signal && typeof AbortController !== 'undefined' && timeoutMs > 0
+      ? new AbortController()
+      : null;
+    const timeoutId = controller
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
     let response;
     try {
-      response = await fetch(url, {
-        ...options,
-        headers,
-        body,
-        credentials: 'include'
-      });
-    } catch (networkErr) {
-      const err = new Error(
-        `Unable to reach the backend server (${API_INTEGRATION_CONFIG.baseUrl}). Ensure the backend is running on port 5000.`
-      );
-      err.isNetworkError = true;
-      err.cause = networkErr;
-      throw err;
-    }
-
-    let data = null;
-    const contentType = response.headers.get('content-type') || '';
-    if (contentType.includes('application/json')) {
       try {
-        data = await response.json();
-      } catch {
-        data = null;
+        response = await fetch(url, {
+          ...options,
+          headers,
+          body,
+          credentials: 'include',
+          signal: options.signal || (controller ? controller.signal : undefined)
+        });
+      } catch (networkErr) {
+        if (networkErr && networkErr.name === 'AbortError') {
+          const timeoutErr = new Error('Request timed out. Please check your connection and try again.');
+          timeoutErr.isNetworkError = true;
+          timeoutErr.isTimeout = true;
+          throw timeoutErr;
+        }
+        const err = new Error(
+          `Unable to reach the backend server (${API_INTEGRATION_CONFIG.baseUrl}). Ensure the backend is running on port 5000.`
+        );
+        err.isNetworkError = true;
+        err.cause = networkErr;
+        throw err;
+      }
+
+      let data = null;
+      const contentType = response.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        try {
+          data = await response.json();
+        } catch {
+          data = null;
+        }
+      }
+
+      if (!response.ok) {
+        const error = new Error(
+          (data && data.message) || `Request failed with status ${response.status}`
+        );
+        error.status = response.status;
+        error.data = data;
+        throw error;
+      }
+
+      return data;
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (loader && loaderToken) {
+        loader.endRequest(loaderToken);
       }
     }
-
-    if (!response.ok) {
-      const error = new Error(
-        (data && data.message) || `Request failed with status ${response.status}`
-      );
-      error.status = response.status;
-      error.data = data;
-      throw error;
-    }
-
-    return data;
   }
 
   /* --------------------------------------------------------------------------
@@ -162,6 +190,14 @@
     return apiRequest('/auth/register', {
       method: 'POST',
       body: payload
+    });
+  }
+
+  async function requestRegisterAvatarUploadUrl(payload) {
+    return apiRequest('/auth/register/avatar-upload-url', {
+      method: 'POST',
+      body: payload,
+      loaderLabel: 'Preparing photo upload...'
     });
   }
 
@@ -256,6 +292,29 @@
   async function deleteMyProject(projectId) {
     return apiRequest(`/profiles/me/projects/${encodeURIComponent(projectId)}`, {
       method: 'DELETE'
+    });
+  }
+
+  async function requestMyAvatarUploadUrl(payload) {
+    return apiRequest('/profiles/me/avatar/upload-url', {
+      method: 'POST',
+      body: payload,
+      loaderLabel: 'Preparing photo upload...'
+    });
+  }
+
+  async function confirmMyAvatar(objectPath) {
+    return apiRequest('/profiles/me/avatar', {
+      method: 'PUT',
+      body: { objectPath },
+      loaderLabel: 'Saving profile picture...'
+    });
+  }
+
+  async function removeMyAvatar() {
+    return apiRequest('/profiles/me/avatar', {
+      method: 'DELETE',
+      loaderLabel: 'Removing profile picture...'
     });
   }
 
@@ -422,26 +481,34 @@
   }
 
   async function uploadFileToSignedUrl(signedUrl, file) {
+    const loader = global.PeerPortalLoader;
+    const loaderToken = loader ? loader.beginRequest('Uploading file...') : null;
     let response;
     try {
-      response = await fetch(signedUrl, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': file.type || 'application/octet-stream'
-        },
-        body: file
-      });
-    } catch (networkErr) {
-      const err = new Error('Network error while uploading file to cloud storage.');
-      err.isNetworkError = true;
-      err.cause = networkErr;
-      throw err;
-    }
+      try {
+        response = await fetch(signedUrl, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': file.type || 'application/octet-stream'
+          },
+          body: file
+        });
+      } catch (networkErr) {
+        const err = new Error('Network error while uploading file to cloud storage.');
+        err.isNetworkError = true;
+        err.cause = networkErr;
+        throw err;
+      }
 
-    if (!response.ok) {
-      throw new Error(`Cloud storage upload failed with status ${response.status}.`);
+      if (!response.ok) {
+        throw new Error(`Cloud storage upload failed with status ${response.status}.`);
+      }
+      return true;
+    } finally {
+      if (loader && loaderToken) {
+        loader.endRequest(loaderToken);
+      }
     }
-    return true;
   }
 
   async function confirmResourceUpload(payload) {
@@ -453,56 +520,79 @@
 
   async function fetchResourceBlob(endpoint) {
     const url = `${API_INTEGRATION_CONFIG.baseUrl}${endpoint}`;
+    const loader = global.PeerPortalLoader;
+    const loaderToken = loader ? loader.beginRequest('Preparing file...') : null;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? setTimeout(() => controller.abort(), 30000) : null;
+
     let response;
     try {
-      response = await fetch(url, {
-        method: 'GET',
-        credentials: 'include'
-      });
-    } catch (networkErr) {
-      const err = new Error(
-        `Unable to reach the backend server (${API_INTEGRATION_CONFIG.baseUrl}). Ensure the backend is running on port 5000.`
-      );
-      err.isNetworkError = true;
-      err.cause = networkErr;
-      throw err;
-    }
-
-    if (!response.ok) {
-      let msg = `Request failed with status ${response.status}`;
       try {
+        response = await fetch(url, {
+          method: 'GET',
+          credentials: 'include',
+          signal: controller ? controller.signal : undefined
+        });
+      } catch (networkErr) {
+        if (networkErr && networkErr.name === 'AbortError') {
+          const timeoutErr = new Error('File request timed out. Please try again.');
+          timeoutErr.isNetworkError = true;
+          timeoutErr.isTimeout = true;
+          throw timeoutErr;
+        }
+        const err = new Error(
+          `Unable to reach the backend server (${API_INTEGRATION_CONFIG.baseUrl}). Ensure the backend is running on port 5000.`
+        );
+        err.isNetworkError = true;
+        err.cause = networkErr;
+        throw err;
+      }
+
+      if (!response.ok) {
+        let msg = `Request failed with status ${response.status}`;
+        try {
+          const data = await response.json();
+          if (data && data.message) msg = data.message;
+        } catch {
+          // Ignore non-JSON error body
+        }
+        const err = new Error(msg);
+        err.status = response.status;
+        throw err;
+      }
+
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('application/json')) {
         const data = await response.json();
-        if (data && data.message) msg = data.message;
-      } catch {
-        // Ignore non-JSON error body
+        if (!data || !data.url) {
+          throw new Error('Signed file URL was not returned by the server.');
+        }
+        const signedResponse = await fetch(data.url, {
+          method: 'GET',
+          mode: 'cors',
+          signal: controller ? controller.signal : undefined
+        });
+        if (!signedResponse.ok) {
+          throw new Error(`Failed to fetch file from storage (status ${signedResponse.status}).`);
+        }
+        return {
+          blob: await signedResponse.blob(),
+          contentDisposition: data.fileName ? `attachment; filename="${data.fileName}"` : '',
+          contentType: signedResponse.headers.get('content-type') || ''
+        };
       }
-      const err = new Error(msg);
-      err.status = response.status;
-      throw err;
-    }
 
-    const contentType = (response.headers.get('content-type') || '').toLowerCase();
-    if (contentType.includes('application/json')) {
-      const data = await response.json();
-      if (!data || !data.url) {
-        throw new Error('Signed file URL was not returned by the server.');
-      }
-      const signedResponse = await fetch(data.url, { method: 'GET', mode: 'cors' });
-      if (!signedResponse.ok) {
-        throw new Error(`Failed to fetch file from storage (status ${signedResponse.status}).`);
-      }
       return {
-        blob: await signedResponse.blob(),
-        contentDisposition: data.fileName ? `attachment; filename="${data.fileName}"` : '',
-        contentType: signedResponse.headers.get('content-type') || ''
+        blob: await response.blob(),
+        contentDisposition: response.headers.get('content-disposition') || '',
+        contentType: response.headers.get('content-type') || ''
       };
+    } finally {
+      if (timeoutId) clearTimeout(timeoutId);
+      if (loader && loaderToken) {
+        loader.endRequest(loaderToken);
+      }
     }
-
-    return {
-      blob: await response.blob(),
-      contentDisposition: response.headers.get('content-disposition') || '',
-      contentType: response.headers.get('content-type') || ''
-    };
   }
 
   async function fetchResourcePreviewBlob(resourceId) {
@@ -730,6 +820,104 @@
     return `${(b / (1024 * 1024)).toFixed(2)} MB`;
   }
 
+  const MAX_AVATAR_BYTES = 5 * 1024 * 1024; // 5 MB
+  const ALLOWED_AVATAR_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+  const ALLOWED_AVATAR_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp']);
+
+  function resolveAvatarUrl(avatar) {
+    const raw = String(avatar || '').trim();
+    if (!raw) return '';
+    if (raw.startsWith('/api/v1/')) {
+      return `${API_INTEGRATION_CONFIG.baseUrl}${raw.slice('/api/v1'.length)}`;
+    }
+    return raw;
+  }
+
+  function validateAvatarFile(file) {
+    if (!file) {
+      return { ok: false, message: 'No image file selected.' };
+    }
+    const parts = String(file.name || '').split('.');
+    const ext = parts.length > 1 ? parts.pop().toLowerCase() : '';
+    const mime = String(file.type || '').toLowerCase();
+
+    if (!ALLOWED_AVATAR_EXTS.has(ext) || !ALLOWED_AVATAR_MIMES.has(mime)) {
+      return {
+        ok: false,
+        message: 'Unsupported image format. Please choose a PNG, JPG, JPEG, or WebP image.'
+      };
+    }
+    if (!file.size || file.size <= 0) {
+      return { ok: false, message: 'Selected image file is empty.' };
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      return {
+        ok: false,
+        message: `Profile picture must be 5 MB or smaller (selected: ${formatFileSize(file.size)}).`
+      };
+    }
+    return { ok: true, ext, mime };
+  }
+
+  async function validateAvatarMagicBytes(file) {
+    if (!file || typeof file.slice !== 'function') return false;
+    try {
+      const buffer = await file.slice(0, 12).arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      if (bytes.length < 12) return false;
+      const isPng =
+        bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+      const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+      const isWebp =
+        bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+        bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+      return isPng || isJpeg || isWebp;
+    } catch {
+      return true;
+    }
+  }
+
+  function uploadFileWithProgress(signedUrl, file, onProgress) {
+    const loader = global.PeerPortalLoader;
+    const loaderToken = loader ? loader.beginRequest('Uploading image...') : null;
+
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', signedUrl, true);
+      xhr.timeout = 60000;
+      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+
+      if (xhr.upload && typeof onProgress === 'function') {
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable && e.total > 0) {
+            onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+          }
+        };
+      }
+
+      const finish = (err) => {
+        if (loader && loaderToken) loader.endRequest(loaderToken);
+        if (err) reject(err);
+        else resolve(true);
+      };
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          if (typeof onProgress === 'function') onProgress(100);
+          finish(null);
+        } else {
+          finish(new Error(`Image upload failed with status ${xhr.status}.`));
+        }
+      };
+
+      xhr.onerror = () => finish(new Error('Network error while uploading image to cloud storage.'));
+      xhr.ontimeout = () => finish(new Error('Image upload timed out. Please try again.'));
+      xhr.onabort = () => finish(new Error('Image upload was cancelled.'));
+
+      xhr.send(file);
+    });
+  }
+
   function formatDate(dateStr) {
     if (!dateStr) return '—';
     const d = new Date(dateStr);
@@ -747,6 +935,7 @@
     API_INTEGRATION_CONFIG,
     apiRequest,
     registerUser,
+    requestRegisterAvatarUploadUrl,
     loginUser,
     logoutUser,
     fetchCurrentUser,
@@ -760,6 +949,14 @@
     addMyProject,
     updateMyProject,
     deleteMyProject,
+    requestMyAvatarUploadUrl,
+    confirmMyAvatar,
+    removeMyAvatar,
+    MAX_AVATAR_BYTES,
+    resolveAvatarUrl,
+    validateAvatarFile,
+    validateAvatarMagicBytes,
+    uploadFileWithProgress,
     fetchAdminStudents,
     blockStudent,
     unblockStudent,

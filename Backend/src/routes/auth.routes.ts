@@ -1,8 +1,25 @@
+import crypto from 'node:crypto';
 import { Router, Request, Response, CookieOptions } from 'express';
 import bcrypt from 'bcrypt';
 import { ResultSetHeader, RowDataPacket } from 'mysql2';
 import pool from '../config/db.js';
-import { signAuthToken } from '../utils/jwt.js';
+import {
+  signAuthToken,
+  signAvatarUploadToken,
+  verifyAvatarUploadToken,
+} from '../utils/jwt.js';
+import {
+  buildAvatarUrl,
+  MAX_AVATAR_BYTES,
+  REGISTER_AVATAR_PATH_REGEX,
+  validateAvatarUploadMeta,
+  verifyStoredAvatarObject,
+} from '../utils/avatarHelper.js';
+import {
+  createSignedUploadUrl,
+  deleteStorageObject,
+  isStorageConfigured,
+} from '../services/supabaseStorage.js';
 import { AuthenticatedRequest, requireAuth } from '../middleware/auth.middleware.js';
 import {
   loginRateLimiter,
@@ -136,53 +153,225 @@ async function buildSafeUserResponse(userId: number) {
     interests: interestRows.map((i) => i.name),
     learningGoals: row.learning_goals || '',
     about: row.about || '',
-    avatar: row.avatar_path || '',
+    avatar: buildAvatarUrl(row.id, row.avatar_path),
     createdAt: row.created_at,
   };
 }
+
+function validateRegistrationFields(body: Record<string, unknown>) {
+  const fullName = String(body.fullName ?? '').trim();
+  const usn = String(body.usn ?? '').trim().toUpperCase();
+  const email = String(body.email ?? '').trim().toLowerCase();
+  const password = String(body.password ?? '');
+  const college = String(body.college ?? '').trim();
+  const department = String(body.department ?? '').trim().toUpperCase();
+  const semester = Number(body.semester);
+  const academicYear = String(body.academicYear ?? '').trim();
+  const programmingLanguages = normalizeTagList(body.programmingLanguages);
+  const technicalSkills = normalizeTagList(body.technicalSkills);
+  const interests = normalizeTagList(body.interests);
+  const learningGoals = String(body.learningGoals ?? '').trim();
+  const about = String(body.about ?? '').trim();
+
+  if (fullName.length < 3) {
+    return { ok: false as const, message: 'Full name must be at least 3 characters.' };
+  }
+  if (!USN_REGEX.test(usn)) {
+    return { ok: false as const, message: 'Invalid USN format (e.g., 01FE25BCS402).' };
+  }
+  if (!EMAIL_REGEX.test(email)) {
+    return { ok: false as const, message: 'Please enter a valid email address.' };
+  }
+  if (password.length < 6) {
+    return { ok: false as const, message: 'Password must be at least 6 characters.' };
+  }
+  if (!college || !department || !academicYear || !Number.isInteger(semester) || semester < 1 || semester > 8) {
+    return {
+      ok: false as const,
+      message: 'Complete academic details (college, department, semester 1-8, academicYear) are required.',
+    };
+  }
+  if (programmingLanguages.length === 0 || technicalSkills.length === 0 || interests.length === 0) {
+    return {
+      ok: false as const,
+      message: 'Select at least one programming language, technical skill, and interest.',
+    };
+  }
+
+  return {
+    ok: true as const,
+    data: {
+      fullName,
+      usn,
+      email,
+      password,
+      college,
+      department,
+      semester,
+      academicYear,
+      programmingLanguages,
+      technicalSkills,
+      interests,
+      learningGoals,
+      about,
+    },
+  };
+}
+
+/**
+ * POST /api/v1/auth/register/avatar-upload-url
+ * Validates registration fields + avatar metadata and issues a single-use signed upload URL.
+ */
+router.post(
+  '/register/avatar-upload-url',
+  registerRateLimiter,
+  async (req: Request, res: Response) => {
+    const regCheck = validateRegistrationFields((req.body || {}) as Record<string, unknown>);
+    if (!regCheck.ok) {
+      res.status(400).json({ ok: false, message: regCheck.message });
+      return;
+    }
+
+    const avatarCheck = validateAvatarUploadMeta({
+      fileName: req.body?.fileName,
+      fileSize: req.body?.fileSize,
+      mimeType: req.body?.mimeType,
+    });
+    if (!avatarCheck.ok) {
+      res.status(avatarCheck.status).json({ ok: false, message: avatarCheck.message });
+      return;
+    }
+
+    if (!isStorageConfigured()) {
+      res.status(503).json({
+        ok: false,
+        message: 'Cloud storage is not configured on the server for profile pictures.',
+      });
+      return;
+    }
+
+    const { email, usn } = regCheck.data;
+
+    try {
+      const [existingEmails] = await pool.query<RowDataPacket[]>(
+        'SELECT id FROM users WHERE email = ? LIMIT 1',
+        [email]
+      );
+      if (existingEmails.length > 0) {
+        res.status(409).json({ ok: false, message: 'An account with this email already exists.' });
+        return;
+      }
+
+      const [existingUsns] = await pool.query<RowDataPacket[]>(
+        'SELECT user_id FROM student_profiles WHERE usn = ? LIMIT 1',
+        [usn]
+      );
+      if (existingUsns.length > 0) {
+        res.status(409).json({ ok: false, message: 'An account with this USN is already registered.' });
+        return;
+      }
+
+      const uniqueId = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+      const objectPath = `avatars/reg_${usn}_${uniqueId}.${avatarCheck.ext}`;
+      const signed = await createSignedUploadUrl(objectPath);
+      const avatarUploadToken = signAvatarUploadToken({
+        purpose: 'register-avatar',
+        objectPath: signed.path,
+        email,
+        usn,
+      });
+
+      res.status(200).json({
+        ok: true,
+        upload: {
+          signedUrl: signed.signedUrl,
+          token: signed.token,
+          objectPath: signed.path,
+          avatarUploadToken,
+          maxFileBytes: MAX_AVATAR_BYTES,
+        },
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to authorize profile picture upload.';
+      res.status(500).json({ ok: false, message });
+    }
+  }
+);
 
 /**
  * POST /api/v1/auth/register
  * Registers a new student account. Always assigns role = 'student'.
  */
 router.post('/register', registerRateLimiter, async (req: Request, res: Response) => {
-  const fullName = String(req.body.fullName ?? '').trim();
-  const usn = String(req.body.usn ?? '').trim().toUpperCase();
-  const email = String(req.body.email ?? '').trim().toLowerCase();
-  const password = String(req.body.password ?? '');
-  const college = String(req.body.college ?? '').trim();
-  const department = String(req.body.department ?? '').trim().toUpperCase();
-  const semester = Number(req.body.semester);
-  const academicYear = String(req.body.academicYear ?? '').trim();
-  const programmingLanguages = normalizeTagList(req.body.programmingLanguages);
-  const technicalSkills = normalizeTagList(req.body.technicalSkills);
-  const interests = normalizeTagList(req.body.interests);
-  const learningGoals = String(req.body.learningGoals ?? '').trim();
-  const about = String(req.body.about ?? '').trim();
+  const regCheck = validateRegistrationFields((req.body || {}) as Record<string, unknown>);
+  if (!regCheck.ok) {
+    res.status(400).json({ ok: false, message: regCheck.message });
+    return;
+  }
 
-  if (fullName.length < 3) {
-    res.status(400).json({ ok: false, message: 'Full name must be at least 3 characters.' });
-    return;
-  }
-  if (!USN_REGEX.test(usn)) {
-    res.status(400).json({ ok: false, message: 'Invalid USN format (e.g., 01FE25BCS402).' });
-    return;
-  }
-  if (!EMAIL_REGEX.test(email)) {
-    res.status(400).json({ ok: false, message: 'Please enter a valid email address.' });
-    return;
-  }
-  if (password.length < 6) {
-    res.status(400).json({ ok: false, message: 'Password must be at least 6 characters.' });
-    return;
-  }
-  if (!college || !department || !academicYear || !Number.isInteger(semester) || semester < 1 || semester > 8) {
-    res.status(400).json({ ok: false, message: 'Complete academic details (college, department, semester 1-8, academicYear) are required.' });
-    return;
-  }
-  if (programmingLanguages.length === 0 || technicalSkills.length === 0 || interests.length === 0) {
-    res.status(400).json({ ok: false, message: 'Select at least one programming language, technical skill, and interest.' });
-    return;
+  const {
+    fullName,
+    usn,
+    email,
+    password,
+    college,
+    department,
+    semester,
+    academicYear,
+    programmingLanguages,
+    technicalSkills,
+    interests,
+    learningGoals,
+    about,
+  } = regCheck.data;
+
+  const rawAvatarPath = String(req.body?.avatarObjectPath ?? '').trim().replace(/^\/+/, '');
+  const rawAvatarToken = String(req.body?.avatarUploadToken ?? '').trim();
+  let verifiedAvatarPath: string | null = null;
+
+  if (rawAvatarPath || rawAvatarToken) {
+    if (!rawAvatarPath || !rawAvatarToken) {
+      res.status(400).json({
+        ok: false,
+        message: 'Both avatarObjectPath and avatarUploadToken are required when registering with a profile picture.',
+      });
+      return;
+    }
+
+    if (!REGISTER_AVATAR_PATH_REGEX.test(rawAvatarPath)) {
+      res.status(400).json({ ok: false, message: 'Invalid profile picture storage path.' });
+      return;
+    }
+
+    const tokenPayload = verifyAvatarUploadToken(rawAvatarToken);
+    if (
+      !tokenPayload ||
+      tokenPayload.objectPath !== rawAvatarPath ||
+      tokenPayload.email !== email ||
+      tokenPayload.usn !== usn
+    ) {
+      res.status(403).json({
+        ok: false,
+        message: 'Profile picture upload authorization is invalid or expired. Please try again.',
+      });
+      return;
+    }
+
+    if (!isStorageConfigured()) {
+      res.status(503).json({
+        ok: false,
+        message: 'Cloud storage is not configured on the server for profile pictures.',
+      });
+      return;
+    }
+
+    const avatarVerify = await verifyStoredAvatarObject(rawAvatarPath);
+    if (!avatarVerify.ok) {
+      res.status(avatarVerify.status).json({ ok: false, message: avatarVerify.message });
+      return;
+    }
+
+    verifiedAvatarPath = rawAvatarPath;
   }
 
   const connection = await pool.getConnection();
@@ -192,6 +381,9 @@ router.post('/register', registerRateLimiter, async (req: Request, res: Response
       [email]
     );
     if (existingEmails.length > 0) {
+      if (verifiedAvatarPath) {
+        await deleteStorageObject(verifiedAvatarPath).catch(() => {});
+      }
       res.status(409).json({ ok: false, message: 'An account with this email already exists.' });
       return;
     }
@@ -201,6 +393,9 @@ router.post('/register', registerRateLimiter, async (req: Request, res: Response
       [usn]
     );
     if (existingUsns.length > 0) {
+      if (verifiedAvatarPath) {
+        await deleteStorageObject(verifiedAvatarPath).catch(() => {});
+      }
       res.status(409).json({ ok: false, message: 'An account with this USN is already registered.' });
       return;
     }
@@ -219,9 +414,9 @@ router.post('/register', registerRateLimiter, async (req: Request, res: Response
 
     await connection.query(
       `INSERT INTO student_profiles
-       (user_id, usn, college, department, semester, academic_year, learning_goals, about)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [userId, usn, college, department, semester, academicYear, learningGoals, about]
+       (user_id, usn, college, department, semester, academic_year, learning_goals, about, avatar_path)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [userId, usn, college, department, semester, academicYear, learningGoals, about, verifiedAvatarPath]
     );
 
     const skillEntries: Array<{ name: string; category: 'language' | 'technical' }> = [
@@ -278,7 +473,10 @@ router.post('/register', registerRateLimiter, async (req: Request, res: Response
       user: safeUser,
     });
   } catch (err) {
-    await connection.rollback();
+    await connection.rollback().catch(() => {});
+    if (verifiedAvatarPath) {
+      await deleteStorageObject(verifiedAvatarPath).catch(() => {});
+    }
     const message = err instanceof Error ? err.message : 'Registration failed.';
     console.error('Register error:', message);
     res.status(500).json({ ok: false, message: 'Registration failed. Please try again.' });

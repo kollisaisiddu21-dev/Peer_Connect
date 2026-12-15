@@ -213,41 +213,6 @@
     ).map((el) => el.dataset.value);
   }
 
-  function resizeImageToDataUrl(file, maxSize = 180) {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-
-      reader.onload = () => {
-        const img = new Image();
-
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-
-          const ratio = Math.min(
-            maxSize / img.width,
-            maxSize / img.height,
-            1
-          );
-
-          canvas.width = Math.round(img.width * ratio);
-          canvas.height = Math.round(img.height * ratio);
-
-          const ctx = canvas.getContext('2d');
-
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-          resolve(canvas.toDataURL('image/jpeg', 0.85));
-        };
-
-        img.onerror = reject;
-        img.src = reader.result;
-      };
-
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
-  }
-
   function initSignupPage() {
     const form = document.getElementById('signup-form');
 
@@ -308,42 +273,93 @@
       });
     }
 
-    // Optional Avatar Upload
-    let avatarDataUrl = '';
+    // Optional Avatar Upload (validated + uploaded permanently via signed Supabase URL on submit)
+    let selectedAvatarFile = null;
+    let avatarPreviewObjectUrl = '';
 
     const avatarInput = document.getElementById('signup-avatar-input');
     const avatarPreview = document.getElementById('signup-avatar-preview');
+    const avatarLabel = document.getElementById('signup-avatar-label');
+    const avatarRemoveBtn = document.getElementById('signup-avatar-remove-btn');
+    const avatarHint = document.getElementById('signup-avatar-hint');
+    const avatarErr = document.getElementById('err-avatar');
+    const avatarProgressWrap = document.getElementById('signup-avatar-progress');
+    const avatarProgressBar = document.getElementById('signup-avatar-progress-bar');
+    const avatarProgressText = document.getElementById('signup-avatar-progress-text');
     const nameInput = document.getElementById('signup-fullname');
+
+    function resetAvatarSelection() {
+      if (avatarPreviewObjectUrl) {
+        URL.revokeObjectURL(avatarPreviewObjectUrl);
+        avatarPreviewObjectUrl = '';
+      }
+      selectedAvatarFile = null;
+      if (avatarInput) avatarInput.value = '';
+      if (avatarPreview) {
+        avatarPreview.textContent = S.getInitials((nameInput && nameInput.value) || 'PP');
+      }
+      if (avatarLabel) {
+        avatarLabel.innerHTML = '<i class="fa-solid fa-camera"></i> Choose Image';
+      }
+      if (avatarRemoveBtn) avatarRemoveBtn.classList.add('hidden');
+      if (avatarHint) {
+        avatarHint.textContent = 'PNG, JPG, JPEG or WebP (max 5 MB). Saved securely to your account.';
+      }
+      if (avatarProgressWrap) avatarProgressWrap.classList.add('hidden');
+      if (avatarProgressBar) avatarProgressBar.style.width = '0%';
+    }
 
     if (nameInput && avatarPreview) {
       nameInput.addEventListener('input', () => {
-        if (!avatarDataUrl) {
-          avatarPreview.textContent = S.getInitials(
-            nameInput.value || 'PP'
-          );
+        if (!selectedAvatarFile) {
+          avatarPreview.textContent = S.getInitials(nameInput.value || 'PP');
         }
+      });
+    }
+
+    if (avatarRemoveBtn) {
+      avatarRemoveBtn.addEventListener('click', () => {
+        if (avatarErr) avatarErr.textContent = '';
+        resetAvatarSelection();
       });
     }
 
     if (avatarInput && avatarPreview) {
       avatarInput.addEventListener('change', async (e) => {
-        const file = e.target.files[0];
-
+        if (avatarErr) avatarErr.textContent = '';
+        const file = e.target.files && e.target.files[0];
         if (!file) return;
 
-        try {
-          avatarDataUrl = await resizeImageToDataUrl(file);
+        const check = S.validateAvatarFile(file);
+        if (!check.ok) {
+          avatarInput.value = '';
+          if (avatarErr) avatarErr.textContent = check.message;
+          UI.showToast(check.message, 'error');
+          return;
+        }
 
-          avatarPreview.innerHTML =
-            `<img src="${avatarDataUrl}" alt="Avatar Preview">`;
+        const magicOk = await S.validateAvatarMagicBytes(file);
+        if (!magicOk) {
+          avatarInput.value = '';
+          const msg = 'The selected file is not a valid PNG, JPG, or WebP image.';
+          if (avatarErr) avatarErr.textContent = msg;
+          UI.showToast(msg, 'error');
+          return;
+        }
 
-          UI.showToast(
-            'Note: Avatar image upload is not saved on the server yet; initials will be used.',
-            'info'
-          );
+        if (avatarPreviewObjectUrl) {
+          URL.revokeObjectURL(avatarPreviewObjectUrl);
+        }
+        avatarPreviewObjectUrl = URL.createObjectURL(file);
+        selectedAvatarFile = file;
 
-        } catch (err) {
-          UI.showToast('Could not process selected image.', 'error');
+        avatarPreview.innerHTML = `<img src="${avatarPreviewObjectUrl}" alt="Avatar Preview">`;
+        if (avatarLabel) {
+          avatarLabel.innerHTML = '<i class="fa-solid fa-rotate"></i> Change Image';
+        }
+        if (avatarRemoveBtn) avatarRemoveBtn.classList.remove('hidden');
+        if (avatarHint) {
+          avatarHint.textContent = `${file.name} (${S.formatFileSize(file.size)}) ready to upload.`;
         }
       });
     }
@@ -463,28 +479,73 @@
       }
 
       const submitBtn = form.querySelector('button[type="submit"]');
+      const originalBtnHtml = submitBtn ? submitBtn.innerHTML : '';
 
       if (submitBtn) submitBtn.disabled = true;
 
+      const registrationPayload = {
+        fullName,
+        usn,
+        email,
+        password,
+        college,
+        department,
+        semester: Number(semester),
+        academicYear,
+        programmingLanguages: langs,
+        technicalSkills: techSkills,
+        interests,
+        learningGoals,
+        about
+      };
+
       try {
-        await S.registerUser({
-          fullName,
-          usn,
-          email,
-          password,
-          college,
-          department,
-          semester: Number(semester),
-          academicYear,
-          programmingLanguages: langs,
-          technicalSkills: techSkills,
-          interests,
-          learningGoals,
-          about
-        });
+        if (selectedAvatarFile) {
+          if (submitBtn) {
+            submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Authorizing Photo...';
+          }
+
+          const authUploadRes = await S.requestRegisterAvatarUploadUrl({
+            ...registrationPayload,
+            fileName: selectedAvatarFile.name,
+            fileSize: selectedAvatarFile.size,
+            mimeType: selectedAvatarFile.type
+          });
+
+          const uploadInfo = authUploadRes && authUploadRes.upload;
+          if (!uploadInfo || !uploadInfo.signedUrl || !uploadInfo.objectPath || !uploadInfo.avatarUploadToken) {
+            throw new Error('Failed to obtain profile picture upload authorization from the server.');
+          }
+
+          if (avatarProgressWrap) avatarProgressWrap.classList.remove('hidden');
+          if (submitBtn) {
+            submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Uploading Photo...';
+          }
+
+          await S.uploadFileWithProgress(uploadInfo.signedUrl, selectedAvatarFile, (pct) => {
+            if (avatarProgressBar) avatarProgressBar.style.width = `${pct}%`;
+            if (avatarProgressText) avatarProgressText.textContent = `Uploading photo... ${pct}%`;
+          });
+
+          if (avatarProgressText) avatarProgressText.textContent = 'Confirming registration...';
+          if (submitBtn) {
+            submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Completing Registration...';
+          }
+
+          registrationPayload.avatarObjectPath = uploadInfo.objectPath;
+          registrationPayload.avatarUploadToken = uploadInfo.avatarUploadToken;
+        }
+
+        const regResult = await S.registerUser(registrationPayload);
+
+        if (selectedAvatarFile && (!regResult || !regResult.user || !regResult.user.avatar)) {
+          throw new Error('Registration finished without confirmed profile picture storage.');
+        }
 
         UI.showToast(
-          'Registration successful! Redirecting to login...',
+          selectedAvatarFile
+            ? 'Registration and profile picture saved! Redirecting to login...'
+            : 'Registration successful! Redirecting to login...',
           'success'
         );
 
@@ -494,17 +555,23 @@
 
       } catch (err) {
         const msg = (err && err.message) || 'Registration failed.';
+        if (avatarProgressWrap) avatarProgressWrap.classList.add('hidden');
 
         if (/email/i.test(msg)) {
           setErr('err-email', msg);
         } else if (/usn/i.test(msg)) {
           setErr('err-usn', msg);
+        } else if (/photo|picture|image|avatar|storage|format|size/i.test(msg) && avatarErr) {
+          avatarErr.textContent = msg;
         }
 
         UI.showToast(msg, 'error');
 
       } finally {
-        if (submitBtn) submitBtn.disabled = false;
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = originalBtnHtml;
+        }
       }
     });
   }

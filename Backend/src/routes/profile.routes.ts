@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router, Request, Response } from 'express';
 import { ResultSetHeader, RowDataPacket } from 'mysql2';
 import pool from '../config/db.js';
@@ -6,6 +7,20 @@ import {
   requireAuth,
   requireRole,
 } from '../middleware/auth.middleware.js';
+import {
+  buildAvatarUrl,
+  buildProfileAvatarPathRegex,
+  isAvatarObjectPath,
+  MAX_AVATAR_BYTES,
+  validateAvatarUploadMeta,
+  verifyStoredAvatarObject,
+} from '../utils/avatarHelper.js';
+import {
+  createSignedReadUrl,
+  createSignedUploadUrl,
+  deleteStorageObject,
+  isStorageConfigured,
+} from '../services/supabaseStorage.js';
 
 const router = Router();
 
@@ -122,7 +137,7 @@ async function getCompleteStudentProfile(userId: number) {
     academicYear: row.academic_year,
     learningGoals: row.learning_goals || '',
     about: row.about || '',
-    avatar: row.avatar_path || '',
+    avatar: buildAvatarUrl(row.id, row.avatar_path),
     programmingLanguages: skillRows
       .filter((s) => s.category === 'language')
       .map((s) => s.name),
@@ -708,8 +723,223 @@ router.delete(
 );
 
 /* ============================================================================
-   4. PUBLIC STUDENT PROFILE ENDPOINT (keep after `/me` routes)
+   3B. STUDENT PROFILE PICTURE ENDPOINTS
    ============================================================================ */
+
+/**
+ * POST /api/v1/profiles/me/avatar/upload-url
+ * Issues a single-use signed upload URL for updating the authenticated student's avatar.
+ */
+router.post(
+  '/me/avatar/upload-url',
+  requireAuth,
+  requireRole('student'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.user) {
+      res.status(401).json({ ok: false, message: 'Authentication required.' });
+      return;
+    }
+
+    const avatarCheck = validateAvatarUploadMeta({
+      fileName: req.body?.fileName,
+      fileSize: req.body?.fileSize,
+      mimeType: req.body?.mimeType,
+    });
+    if (!avatarCheck.ok) {
+      res.status(avatarCheck.status).json({ ok: false, message: avatarCheck.message });
+      return;
+    }
+
+    if (!isStorageConfigured()) {
+      res.status(503).json({
+        ok: false,
+        message: 'Cloud storage is not configured on the server for profile pictures.',
+      });
+      return;
+    }
+
+    try {
+      const uniqueId = `${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+      const objectPath = `avatars/u_${req.user.id}_${uniqueId}.${avatarCheck.ext}`;
+      const signed = await createSignedUploadUrl(objectPath);
+
+      res.status(200).json({
+        ok: true,
+        upload: {
+          signedUrl: signed.signedUrl,
+          token: signed.token,
+          objectPath: signed.path,
+          maxFileBytes: MAX_AVATAR_BYTES,
+        },
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to authorize profile picture upload.';
+      res.status(500).json({ ok: false, message });
+    }
+  }
+);
+
+/**
+ * PUT /api/v1/profiles/me/avatar
+ * Confirms an uploaded avatar in Supabase Storage and links it to the authenticated student.
+ */
+router.put(
+  '/me/avatar',
+  requireAuth,
+  requireRole('student'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.user) {
+      res.status(401).json({ ok: false, message: 'Authentication required.' });
+      return;
+    }
+
+    const userId = req.user.id;
+    const objectPath = String(req.body?.objectPath ?? '').trim().replace(/^\/+/, '');
+    const expectedRegex = buildProfileAvatarPathRegex(userId);
+
+    if (!objectPath || !expectedRegex.test(objectPath)) {
+      res.status(400).json({
+        ok: false,
+        message: 'Invalid or unauthorized profile picture storage path.',
+      });
+      return;
+    }
+
+    if (!isStorageConfigured()) {
+      res.status(503).json({
+        ok: false,
+        message: 'Cloud storage is not configured on the server for profile pictures.',
+      });
+      return;
+    }
+
+    try {
+      const verifyResult = await verifyStoredAvatarObject(objectPath);
+      if (!verifyResult.ok) {
+        res.status(verifyResult.status).json({ ok: false, message: verifyResult.message });
+        return;
+      }
+
+      const [existingRows] = await pool.query<RowDataPacket[]>(
+        'SELECT avatar_path FROM student_profiles WHERE user_id = ? LIMIT 1',
+        [userId]
+      );
+      const oldAvatarPath = existingRows[0]?.avatar_path as string | null | undefined;
+
+      try {
+        await pool.query(
+          'UPDATE student_profiles SET avatar_path = ? WHERE user_id = ?',
+          [objectPath, userId]
+        );
+        await pool.query(
+          `INSERT INTO activities (user_id, text, icon)
+           VALUES (?, 'Updated profile picture', 'fa-camera')`,
+          [userId]
+        );
+      } catch (dbErr) {
+        await deleteStorageObject(objectPath).catch(() => {});
+        throw dbErr;
+      }
+
+      if (oldAvatarPath && oldAvatarPath !== objectPath && isAvatarObjectPath(oldAvatarPath)) {
+        await deleteStorageObject(oldAvatarPath).catch(() => {});
+      }
+
+      const profile = await getCompleteStudentProfile(userId);
+      res.status(200).json({
+        ok: true,
+        message: 'Profile picture updated successfully.',
+        profile,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to update profile picture.';
+      res.status(500).json({ ok: false, message });
+    }
+  }
+);
+
+/**
+ * DELETE /api/v1/profiles/me/avatar
+ * Removes the authenticated student's custom profile picture and falls back to initials.
+ */
+router.delete(
+  '/me/avatar',
+  requireAuth,
+  requireRole('student'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    if (!req.user) {
+      res.status(401).json({ ok: false, message: 'Authentication required.' });
+      return;
+    }
+
+    const userId = req.user.id;
+    try {
+      const [existingRows] = await pool.query<RowDataPacket[]>(
+        'SELECT avatar_path FROM student_profiles WHERE user_id = ? LIMIT 1',
+        [userId]
+      );
+      const oldAvatarPath = existingRows[0]?.avatar_path as string | null | undefined;
+
+      await pool.query(
+        'UPDATE student_profiles SET avatar_path = NULL WHERE user_id = ?',
+        [userId]
+      );
+
+      if (oldAvatarPath && isAvatarObjectPath(oldAvatarPath)) {
+        await deleteStorageObject(oldAvatarPath).catch(() => {});
+      }
+
+      const profile = await getCompleteStudentProfile(userId);
+      res.status(200).json({
+        ok: true,
+        message: 'Profile picture removed.',
+        profile,
+      });
+    } catch {
+      res.status(500).json({ ok: false, message: 'Failed to remove profile picture.' });
+    }
+  }
+);
+
+/* ============================================================================
+   4. PUBLIC STUDENT PROFILE ENDPOINTS (keep after `/me` routes)
+   ============================================================================ */
+
+/**
+ * GET /api/v1/profiles/:userId/avatar
+ * Redirects authenticated users to a short-lived signed Supabase URL for the student's avatar.
+ */
+router.get('/:userId/avatar', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  const userId = parsePositiveInt(req.params.userId);
+  if (!userId) {
+    res.status(400).json({ ok: false, message: 'Invalid user ID.' });
+    return;
+  }
+
+  try {
+    const [rows] = await pool.query<RowDataPacket[]>(
+      `SELECT sp.avatar_path
+       FROM users u
+       JOIN student_profiles sp ON sp.user_id = u.id
+       WHERE u.id = ? AND u.role = 'student' AND u.is_active = TRUE
+       LIMIT 1`,
+      [userId]
+    );
+    const avatarPath = rows[0]?.avatar_path as string | null | undefined;
+    if (!avatarPath || !isAvatarObjectPath(avatarPath)) {
+      res.status(404).json({ ok: false, message: 'Profile picture not found.' });
+      return;
+    }
+
+    const signedUrl = await createSignedReadUrl(avatarPath, { expiresInSeconds: 300 });
+    res.setHeader('Cache-Control', 'private, max-age=240');
+    res.redirect(302, signedUrl);
+  } catch {
+    res.status(500).json({ ok: false, message: 'Failed to load profile picture.' });
+  }
+});
 
 /**
  * GET /api/v1/profiles/:userId

@@ -13,8 +13,10 @@
   <link rel="stylesheet" href="css/dashboard.css">
   <link rel="stylesheet" href="css/profile.css">
   <link rel="stylesheet" href="css/responsive.css">
+  <link rel="stylesheet" href="css/loader.css">
 </head>
 <body>
+  <script src="js/loader.js"></script>
 
   <div class="app-shell">
     <aside class="sidebar" id="app-sidebar"></aside>
@@ -32,6 +34,16 @@
               <div class="profile-main-info">
                 <h1 id="prof-fullname">Student Name</h1>
                 <div class="profile-meta-strip" id="prof-meta-strip"></div>
+                <div id="prof-avatar-controls" class="hidden" style="margin-top:10px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <input type="file" id="profile-avatar-input" accept="image/png,image/jpeg,image/webp" class="hidden">
+                  <label for="profile-avatar-input" class="btn btn-outline btn-sm" id="profile-avatar-btn" style="cursor:pointer;">
+                    <i class="fa-solid fa-camera"></i> Change Photo
+                  </label>
+                  <button type="button" class="btn btn-ghost btn-sm hidden" id="profile-avatar-remove-btn" style="color:var(--primary-red);">
+                    <i class="fa-solid fa-trash-can"></i> Remove Photo
+                  </button>
+                  <span id="profile-avatar-status" class="form-hint" style="margin:0;"></span>
+                </div>
               </div>
             </div>
             <div id="prof-header-actions" style="display:flex; gap:10px; flex-wrap:wrap;"></div>

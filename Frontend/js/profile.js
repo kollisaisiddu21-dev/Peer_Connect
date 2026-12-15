@@ -102,9 +102,13 @@
         <span><i class="fa-solid fa-envelope"></i> ${S.escapeHTML(student.email)}</span>
       `;
 
-      // Header Actions
+      // Header Actions & Own Avatar Upload Controls
       const actionsEl = document.getElementById('prof-header-actions');
       const addProjBtn = document.getElementById('add-project-btn');
+      const avatarControlsEl = document.getElementById('prof-avatar-controls');
+      const avatarRemoveBtn = document.getElementById('profile-avatar-remove-btn');
+      const avatarBtnLabel = document.getElementById('profile-avatar-btn');
+      const avatarStatusEl = document.getElementById('profile-avatar-status');
 
       if (isOwnProfile) {
         actionsEl.innerHTML = `
@@ -113,11 +117,28 @@
           </button>
         `;
         addProjBtn.classList.remove('hidden');
+        if (avatarControlsEl) {
+          avatarControlsEl.classList.remove('hidden');
+        }
+        if (avatarBtnLabel) {
+          avatarBtnLabel.innerHTML = student.avatar
+            ? '<i class="fa-solid fa-camera"></i> Change Photo'
+            : '<i class="fa-solid fa-camera"></i> Upload Photo';
+        }
+        if (avatarRemoveBtn) {
+          avatarRemoveBtn.classList.toggle('hidden', !student.avatar);
+        }
+        if (avatarStatusEl) {
+          avatarStatusEl.textContent = '';
+        }
         document.getElementById('open-edit-profile-btn').addEventListener('click', () => {
           openEditModal(student);
         });
       } else {
         addProjBtn.classList.add('hidden');
+        if (avatarControlsEl) {
+          avatarControlsEl.classList.add('hidden');
+        }
         const match = myOwnProfile
           ? S.calculatePeerMatch(myOwnProfile, student)
           : { percentage: 0 };
@@ -478,6 +499,108 @@
         });
       }
     });
+
+    function syncTopbarAvatar(profile) {
+      const topbarTrigger = document.getElementById('profile-menu-btn');
+      if (!topbarTrigger || !profile) return;
+      const oldAvatar = topbarTrigger.querySelector('.avatar');
+      if (oldAvatar) {
+        oldAvatar.outerHTML = UI.renderAvatarHTML(profile, 'avatar-sm');
+      }
+    }
+
+    const profileAvatarInput = document.getElementById('profile-avatar-input');
+    const profileAvatarRemoveBtn = document.getElementById('profile-avatar-remove-btn');
+    let isAvatarUploading = false;
+
+    if (profileAvatarInput) {
+      profileAvatarInput.addEventListener('change', async (e) => {
+        if (isAvatarUploading) return;
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+
+        const check = S.validateAvatarFile(file);
+        if (!check.ok) {
+          profileAvatarInput.value = '';
+          UI.showToast(check.message, 'error');
+          return;
+        }
+
+        const magicOk = await S.validateAvatarMagicBytes(file);
+        if (!magicOk) {
+          profileAvatarInput.value = '';
+          UI.showToast('Selected file is not a valid PNG, JPG, or WebP image.', 'error');
+          return;
+        }
+
+        isAvatarUploading = true;
+        const statusEl = document.getElementById('profile-avatar-status');
+        const holderEl = document.getElementById('prof-avatar-holder');
+        const prevHolderHtml = holderEl ? holderEl.innerHTML : '';
+        const previewUrl = URL.createObjectURL(file);
+
+        if (holderEl) {
+          holderEl.innerHTML = `<div class="avatar avatar-xl"><img src="${previewUrl}" alt="Avatar Preview"></div>`;
+        }
+        if (statusEl) statusEl.textContent = 'Authorizing upload...';
+
+        try {
+          const authRes = await S.requestMyAvatarUploadUrl({
+            fileName: file.name,
+            fileSize: file.size,
+            mimeType: file.type
+          });
+          const uploadInfo = authRes && authRes.upload;
+          if (!uploadInfo || !uploadInfo.signedUrl || !uploadInfo.objectPath) {
+            throw new Error('Failed to obtain upload authorization from the server.');
+          }
+
+          await S.uploadFileWithProgress(uploadInfo.signedUrl, file, (pct) => {
+            if (statusEl) statusEl.textContent = `Uploading... ${pct}%`;
+          });
+
+          if (statusEl) statusEl.textContent = 'Saving to profile...';
+          const confirmRes = await S.confirmMyAvatar(uploadInfo.objectPath);
+          if (!confirmRes || !confirmRes.profile || !confirmRes.profile.avatar) {
+            throw new Error('Server did not confirm profile picture storage.');
+          }
+
+          UI.showToast('Profile picture updated!', 'success');
+          syncTopbarAvatar(confirmRes.profile);
+          await renderProfile();
+        } catch (err) {
+          if (holderEl) holderEl.innerHTML = prevHolderHtml;
+          if (statusEl) statusEl.textContent = '';
+          UI.showToast((err && err.message) || 'Failed to upload profile picture.', 'error');
+        } finally {
+          URL.revokeObjectURL(previewUrl);
+          profileAvatarInput.value = '';
+          isAvatarUploading = false;
+        }
+      });
+    }
+
+    if (profileAvatarRemoveBtn) {
+      profileAvatarRemoveBtn.addEventListener('click', () => {
+        if (isAvatarUploading) return;
+        UI.confirmDialog({
+          title: 'Remove Profile Picture',
+          message: 'Remove your custom profile picture and use your initials instead?',
+          confirmLabel: 'Remove',
+          confirmClass: 'btn-danger',
+          onConfirm: async () => {
+            try {
+              const res = await S.removeMyAvatar();
+              UI.showToast('Profile picture removed.', 'info');
+              if (res && res.profile) syncTopbarAvatar(res.profile);
+              await renderProfile();
+            } catch (err) {
+              UI.showToast((err && err.message) || 'Failed to remove profile picture.', 'error');
+            }
+          }
+        });
+      });
+    }
 
     await renderProfile();
   });

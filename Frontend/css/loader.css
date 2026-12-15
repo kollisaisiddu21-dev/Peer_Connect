@@ -1,0 +1,293 @@
+/* ==========================================================================
+   PEER CONNECT (PEER PORTAL) — REUSABLE LOADING SCREEN & API INDICATOR
+   Matches site palette: White (#FFFFFF), Black (#111111), Red (#E31E36)
+   ========================================================================== */
+
+html.pp-loader-lock,
+html.pp-loader-lock body {
+  overflow: hidden;
+}
+
+/* Full-Screen Branded Loading Overlay */
+.pp-page-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 2500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 82% 16%, rgba(37, 99, 235, 0.1), transparent 46%),
+    radial-gradient(circle at 16% 84%, rgba(219, 234, 254, 0.65), transparent 48%),
+    linear-gradient(180deg, #FFFFFF 0%, #F4F8FF 100%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.28s cubic-bezier(0.4, 0, 0.2, 1),
+              visibility 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.pp-page-loader.is-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.pp-page-loader.is-entering {
+  animation: ppLoaderOverlayFadeIn 0.22s ease-out forwards;
+}
+
+.pp-loader-content {
+  width: 100%;
+  max-width: 420px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  animation: ppLoaderContentIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Existing Project Logo Container */
+.pp-loader-logo-wrap {
+  width: 74px;
+  height: 74px;
+  border-radius: 18px;
+  background: var(--white, #FFFFFF);
+  border: 1px solid rgba(37, 99, 235, 0.14);
+  box-shadow: 0 12px 30px rgba(37, 99, 235, 0.1), 0 4px 12px rgba(17, 17, 17, 0.05);
+  display: grid;
+  place-items: center;
+  padding: 10px;
+  margin-bottom: 2px;
+}
+
+.pp-loader-logo {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+/* Fallback text logo if image asset is unavailable */
+.pp-loader-text-logo {
+  font-family: var(--font-heading, 'Plus Jakarta Sans', sans-serif);
+  font-weight: 800;
+  font-size: 0.92rem;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--white, #FFFFFF);
+  background: var(--secondary-black, #111111);
+  border-radius: 12px;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 6px;
+}
+
+.pp-loader-text-logo span {
+  color: var(--primary-red, #E31E36);
+}
+
+/* Project Name & Tagline */
+.pp-loader-brand {
+  font-family: var(--font-heading, 'Plus Jakarta Sans', sans-serif);
+  font-size: clamp(1.45rem, 3vw, 1.85rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  color: var(--secondary-black, #111111);
+  margin: 0;
+}
+
+.pp-loader-brand span {
+  color: var(--primary-red, #E31E36);
+}
+
+.pp-loader-tagline {
+  font-family: var(--font-body, 'Inter', sans-serif);
+  font-size: clamp(0.86rem, 2vw, 0.96rem);
+  font-weight: 500;
+  color: var(--text-secondary, #777777);
+  margin: -4px 0 6px;
+  line-height: 1.45;
+}
+
+/* Smooth Circular Loading Indicator */
+.pp-loader-spinner-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.pp-loader-spinner {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 3px solid rgba(37, 99, 235, 0.15);
+  border-top-color: var(--info, #2563EB);
+  border-right-color: var(--primary-red, #E31E36);
+  animation: ppSpin 0.78s cubic-bezier(0.55, 0.15, 0.45, 0.85) infinite;
+}
+
+.pp-loader-status {
+  font-family: var(--font-body, 'Inter', sans-serif);
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text-muted, #999999);
+  min-height: 1.2em;
+  transition: color 0.2s ease;
+}
+
+.pp-loader-status.is-slow {
+  color: var(--primary-red, #E31E36);
+}
+
+/* Non-Blocking Subtle API Loading Indicator (for post-load API requests) */
+.pp-api-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  z-index: 2600;
+  pointer-events: none;
+  overflow: hidden;
+  background: rgba(227, 30, 54, 0.12);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.2s ease, visibility 0.2s ease;
+}
+
+.pp-api-bar.is-active {
+  opacity: 1;
+  visibility: visible;
+}
+
+.pp-api-bar::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -40%;
+  width: 40%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, var(--primary-red, #E31E36), var(--secondary-black, #111111));
+  animation: ppBarSlide 1.15s ease-in-out infinite;
+}
+
+.pp-api-pill {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translate(-50%, -10px);
+  z-index: 2600;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 14px;
+  border-radius: 9999px;
+  background: rgba(17, 17, 17, 0.92);
+  color: var(--white, #FFFFFF);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 24px rgba(17, 17, 17, 0.16);
+  font-family: var(--font-body, 'Inter', sans-serif);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s ease;
+}
+
+.pp-api-pill.is-active {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
+.pp-api-pill-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-top-color: var(--primary-red, #E31E36);
+  animation: ppSpin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+
+/* Keyframes */
+@keyframes ppSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ppLoaderContentIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ppLoaderOverlayFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ppBarSlide {
+  0% {
+    left: -40%;
+  }
+  100% {
+    left: 100%;
+  }
+}
+
+/* Responsive Adjustments */
+@media (max-width: 520px) {
+  .pp-loader-logo-wrap {
+    width: 62px;
+    height: 62px;
+    border-radius: 15px;
+    padding: 8px;
+  }
+
+  .pp-loader-spinner {
+    width: 34px;
+    height: 34px;
+  }
+
+  .pp-api-pill {
+    top: 10px;
+    padding: 6px 12px;
+    font-size: 0.74rem;
+    max-width: calc(100vw - 32px);
+  }
+}
+
+/* Reduced Motion Accessibility */
+@media (prefers-reduced-motion: reduce) {
+  .pp-page-loader,
+  .pp-loader-content,
+  .pp-api-pill {
+    transition: none;
+    animation: none;
+  }
+
+  .pp-loader-spinner {
+    animation-duration: 1.6s;
+  }
+}
