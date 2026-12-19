@@ -1,6 +1,9 @@
 # Dependencies
 node_modules/
 Backend/node_modules/
+.venv/
+SeleniumTests/.venv/
+__pycache__/
 
 # Environment variables (never commit secrets)
 .env
