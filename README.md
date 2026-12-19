@@ -42,7 +42,8 @@ College students frequently rely on scattered chat groups and unindexed drives t
 - **Cloud Resource Uploads (Supabase Storage):** Direct browser-to-Supabase signed uploads up to **10 MB** (`PDF`, `DOC`, `DOCX`, `PPT`, `PPTX`), server-side metadata/size/MIME verification, short-lived (`60s`) signed preview/download URLs, and transactional deletion.
 - **My Uploads & Bookmarks:** Manage personal uploads (edit metadata, delete) and save/remove bookmarked resources.
 - **Peer Connect & Notifications:** Searchable student directory (department, semester, programming language, skill, interest), backend match suggestions, send/accept/reject/remove connections, and unread notification tracking.
-- **Admin & Super Admin Console:** Overview statistics, student block/unblock, resource moderation (approve/reject), category CRUD, report resolution, and Super Admin-only admin promotion/demotion.
+- **Resource & Student Reporting:** Students can report inappropriate or problematic resources and student accounts with a required reason, optional context (`<= 1000` chars), self-report protection, and database-enforced duplicate `Pending`-report prevention (safe under concurrent requests).
+- **Admin & Super Admin Console:** Overview statistics, student block/unblock, resource moderation (approve/reject), category CRUD, unified resource/student report moderation (`Dismissed`, `Resolved (Removed)`, `Resolved (Blocked)`), and Super Admin-only admin promotion/demotion.
 
 ---
 
@@ -112,6 +113,7 @@ Peer_Connect/
 │       │   ├── initSchema.ts            # Executes Database/schema.sql
 │       │   ├── initCategories.ts        # Seeds 6 default resource categories
 │       │   ├── initAdmin.ts             # Initializes protected Super Admin
+│       │   ├── migrateReports.ts        # Idempotent reporting & dedup migration
 │       │   └── migrateSuperAdmin.ts     # Idempotent Super Admin migration
 │       ├── middleware/
 │       │   ├── auth.middleware.ts       # JWT, role, and Super Admin middleware
@@ -127,6 +129,7 @@ Peer_Connect/
 │       │   ├── notification.routes.ts
 │       │   ├── peer.routes.ts
 │       │   ├── profile.routes.ts
+│       │   ├── report.routes.ts         # Resource & student report submission
 │       │   ├── resource.routes.ts
 │       │   └── stats.routes.ts
 │       ├── services/
@@ -163,7 +166,7 @@ Defined in [Database/schema.sql](Database/schema.sql):
 | `resources` | Resource metadata, `visibility`, `status`, `downloads`, and `file_path` |
 | `bookmarks` | Saved resources per student |
 | `connections` | Peer connection requests and accepted connections (`pending`, `accepted`) |
-| `reports` | Resource moderation reports (`Pending`, `Resolved`, `Dismissed`) |
+| `reports` | Resource & student moderation reports (`report_type`, `reported_user_id`, `pending_dedup_key`, `uq_reports_pending_dedup`, statuses `Pending`, `Dismissed`, `Resolved (Removed)`, `Resolved (Blocked)`) |
 | `notifications` | In-app notifications for connection and moderation events |
 | `activities` | Student activity log entries |
 
@@ -182,8 +185,51 @@ Defined in [Database/schema.sql](Database/schema.sql):
 | `/api/v1/connections` | `connection.routes.ts` | Send, list, accept, reject, and remove peer connections |
 | `/api/v1/notifications` | `notification.routes.ts` | Fetch notifications and mark as read |
 | `/api/v1/categories` | `category.routes.ts` | Public active categories listing |
+| `/api/v1/reports` | `report.routes.ts` | Student-submitted resource and student moderation reports |
 | `/api/v1/admin` | `admin.routes.ts` | Admin dashboard stats, student block/unblock, resource moderation, categories, reports, Super Admin management |
 | `/api/v1/stats` | `stats.routes.ts` | Public aggregate counts for the landing page |
+
+---
+
+## 8.1 Reporting System (Frontend, API, Database & Admin Moderation)
+
+### Frontend Reporting UI Placement
+All reporting entry points open a shared **Report** modal (`#pp-report-modal` in `Frontend/js/main.js`) requiring a **Reason** (`Inappropriate content`, `Copyright violation`, `Incorrect or misleading information`, `Spam or duplicate resource`, `Broken or inaccessible resource`, or `Other`) and optional **Additional Details** (up to 1,000 characters). On successful submission, the modal closes and displays `"Report submitted for administrator review."`.
+
+| Location | Visual Placement | Who Can See It |
+| --- | --- | --- |
+| **Resource Library Cards** (`Frontend/js/resources.js`) | Ghost **Report** button (`[data-report-resource]`) in `.resource-author-row` beside the upload date | Logged-in students viewing another user's resource (hidden for guests, admins, and own resources) |
+| **Resource Preview Modal** (`Frontend/js/main.js`) | Left-aligned **Report Resource** button (`#pp-preview-report-btn`) in the preview modal footer | Logged-in students previewing another user's resource |
+| **Student Profile Page** (`Frontend/js/profile.js`) | Outline **Report Student** button (`#report-student-btn`) in the profile header actions next to the `Skills Match` badge | Logged-in students viewing another student's profile (hidden on own profile, for guests, and for admins) |
+| **Peer Details Modal** (`Frontend/js/peers.js`) | Left-aligned **Report Student** button (`#peer-modal-report-btn`) in `#peer-modal-footer` next to `Open Full Profile Page` | Logged-in students opening **View Details** for another student on `peer-connect.html` |
+
+### Reporting & Admin Moderation API Endpoints
+
+| Endpoint | Auth / Role | Validation & Rules | Responses |
+| --- | --- | --- | --- |
+| `POST /api/v1/reports/resources/:resourceId` | `requireAuth`, `requireRole('student')` | Positive integer `resourceId`; `reason` (5–500 chars), optional `details` (`<= 1000` chars); resource must be `Published`; uploader cannot report own resource; respects `Private` / `Department Only` visibility; prevents duplicate `Pending` reports | `201 Created`, `400`, `403`, `404`, `409 Conflict`, `500` |
+| `POST /api/v1/reports/students/:userId` | `requireAuth`, `requireRole('student')` | Positive integer `userId`; cannot self-report; `reason` (5–500 chars), optional `details` (`<= 1000` chars); target must be an active (`is_active = 1`) student (admin accounts return `403`); prevents duplicate `Pending` reports | `201 Created`, `400`, `403`, `404`, `409 Conflict`, `500` |
+| `GET /api/v1/admin/reports` | `requireAuth`, `requireRole('admin')` | Optional query filters: `type` (`resource` \| `student`) and `status` (`Pending`, `Dismissed`, `Resolved (Removed)`, `Resolved (Blocked)`) | `200 OK` (`count`, `reports`), `500` |
+| `GET /api/v1/admin/reports/:reportId` | `requireAuth`, `requireRole('admin')` | Positive integer `reportId` | `200 OK` (`report`), `400`, `404`, `500` |
+| `PUT /api/v1/admin/reports/:reportId` | `requireAuth`, `requireRole('admin')` | Body `{ status }`: `'Dismissed'`, `'Resolved (Removed)'` (resource reports only), or `'Resolved (Blocked)'` (student reports only). Locks report row (`FOR UPDATE`); rejects already-resolved reports (`409`); blocks only active `student` accounts (`403` for admins, `400` for self) | `200 OK`, `400`, `403`, `404`, `409 Conflict`, `500` |
+
+### Database Schema & Concurrency-Safe Migration
+- **`reports` Table (`Database/schema.sql`):**
+  - `report_type ENUM('resource', 'student') NOT NULL DEFAULT 'resource'`
+  - `reported_user_id INT UNSIGNED NULL` (FK to `users.id` `ON DELETE SET NULL`) and nullable `resource_title`
+  - `status ENUM('Pending', 'Dismissed', 'Resolved (Removed)', 'Resolved (Blocked)') NOT NULL DEFAULT 'Pending'`
+  - `pending_dedup_key VARCHAR(100) GENERATED ALWAYS AS (...) VIRTUAL` + `UNIQUE KEY uq_reports_pending_dedup (pending_dedup_key)`: encodes `<report_type>:<target_id>:<reported_by>` only when `status = 'Pending'` and both `reported_by` and the target ID are non-null, and evaluates to `NULL` otherwise. This guarantees at most one `Pending` report per `(reporter, type, target)` even under concurrent requests, while allowing multiple reporters and re-reporting after resolution.
+- **Migration (`npm run db:migrate-reports` -> `Backend/src/database/migrateReports.ts`):**
+  - Idempotent across repeat runs and partial states (checks columns, indexes, and foreign keys in `INFORMATION_SCHEMA`).
+  - Never deletes or modifies existing reports; if existing duplicate `Pending` rows are found before adding `uq_reports_pending_dedup`, it aborts with a clear diagnostic listing the conflicting report IDs.
+
+### Admin Moderation Workflow (`Frontend/js/admin.js`)
+In the **Reports** tab of `admin.html`, administrators can:
+- Filter reports by **All**, **Resource Reports**, or **Student Reports**.
+- Click **Details** to inspect the target, reporter, reason, and status.
+- **Dismiss** any `Pending` report without modifying the target resource or student account (`status = 'Dismissed'`).
+- **Remove Resource** on a `Pending` resource report to set the resource's status to `'Removed'` and mark the report `'Resolved (Removed)'`.
+- **Block Student** on a `Pending` student report (with confirmation) to deactivate the student account (`is_active = FALSE`) and mark the report `'Resolved (Blocked)'` (admin accounts cannot be blocked).
 
 ---
 
@@ -241,7 +287,10 @@ npm run db:init
 npm run categories:init
 npm run admin:init
 npm run db:migrate-super-admin
+npm run db:migrate-reports
 ```
+
+> **Existing MySQL/TiDB Installations:** If your database was initialized before the reporting update, run `npm run db:migrate-reports` from `Backend/` to safely add the reporting columns, indexes, and `uq_reports_pending_dedup` constraint without affecting existing records.
 
 ### 3. Run the Backend
 
@@ -303,7 +352,13 @@ Get-ChildItem -Path "Frontend\js\*.js" | ForEach-Object { node --check $_.FullNa
 
 ## 12. Screenshots
 
-*(Add screenshots of the Landing Page, Student Dashboard, Resource Library, Peer Connect, and Admin Console here.)*
+Reporting workflow screenshots (captured using controlled demo test accounts) are available in [`Documentation/screenshots/reporting/`](Documentation/screenshots/reporting/):
+- [`resource-report-button.png`](Documentation/screenshots/reporting/resource-report-button.png) — Resource Library card **Report** button
+- [`resource-report-modal.png`](Documentation/screenshots/reporting/resource-report-modal.png) — Shared reporting modal with reason and optional details
+- [`student-report-button.png`](Documentation/screenshots/reporting/student-report-button.png) — Student Profile **Report Student** button
+- [`peer-details-report-button.png`](Documentation/screenshots/reporting/peer-details-report-button.png) — Peer Details modal **Report Student** action
+- [`admin-reports-dashboard.png`](Documentation/screenshots/reporting/admin-reports-dashboard.png) — Admin Reports tab showing resource and student reports
+- [`admin-report-details.png`](Documentation/screenshots/reporting/admin-report-details.png) — Admin report details and moderation actions
 
 ---
 
@@ -313,13 +368,12 @@ Get-ChildItem -Path "Frontend\js\*.js" | ForEach-Object { node --check $_.FullNa
 - Profile avatar images selected during signup are previewed locally in the browser and are not persisted on the backend (initials are displayed).
 - Password reset / forgot-password email delivery is not implemented (no SMTP integration).
 - Real-time peer chat/messaging is not included; peer collaboration uses profile discovery and connection requests.
-- Student-submitted resource reporting UI (`POST /api/v1/reports`) is not implemented; admins manage existing reports via `/api/v1/admin/reports`.
 
 ### Future Improvements
 - Real-time study group messaging and resource comments/ratings.
 - Email verification and token-based password recovery.
 - Server-side profile avatar storage in Supabase Storage.
-- Student-facing resource reporting workflow and resource pagination.
+- Resource pagination and expanded moderation audit history.
 
 ---
 
