@@ -206,7 +206,16 @@
 
               <div class="resource-author-row">
                 <span><i class="fa-regular fa-user"></i> ${S.escapeHTML(res.uploadedByName)}</span>
-                <span>${S.formatDate(res.uploadDate)}</span>
+                <div style="display:flex; align-items:center; gap:8px;">
+                  ${
+                    user && user.role === 'student' && Number(res.uploadedById) !== Number(user.id)
+                      ? `<button type="button" class="btn btn-ghost btn-sm" data-report-resource="${res.id}" data-report-title="${S.escapeHTML(res.title)}" title="Report Resource" style="padding:2px 6px; font-size:0.78rem; color:var(--text-secondary);">
+                           <i class="fa-regular fa-flag"></i> Report
+                         </button>`
+                      : ''
+                  }
+                  <span>${S.formatDate(res.uploadDate)}</span>
+                </div>
               </div>
 
               <div class="resource-actions">
@@ -278,6 +287,16 @@
       const downloadBtn = e.target.closest('[data-download-id]');
       if (downloadBtn) {
         UI.downloadResource(downloadBtn.dataset.downloadId);
+        return;
+      }
+
+      const reportBtn = e.target.closest('[data-report-resource]');
+      if (reportBtn) {
+        UI.openReportModal({
+          type: 'resource',
+          targetId: reportBtn.dataset.reportResource,
+          targetLabel: reportBtn.dataset.reportTitle
+        });
         return;
       }
 

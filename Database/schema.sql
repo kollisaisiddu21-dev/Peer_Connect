@@ -159,19 +159,42 @@ CREATE TABLE IF NOT EXISTS connections (
     FOREIGN KEY (to_user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- 10. Content Moderation Reports
+-- 10. Content & User Moderation Reports
 CREATE TABLE IF NOT EXISTS reports (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  report_type ENUM('resource', 'student') NOT NULL DEFAULT 'resource',
   resource_id INT UNSIGNED NULL,
-  resource_title VARCHAR(200) NOT NULL,
+  resource_title VARCHAR(200) NULL,
+  reported_user_id INT UNSIGNED NULL,
   reported_by INT UNSIGNED NULL,
   reason TEXT NOT NULL,
-  status ENUM('Pending', 'Dismissed', 'Resolved (Removed)') NOT NULL DEFAULT 'Pending',
+  status ENUM('Pending', 'Dismissed', 'Resolved (Removed)', 'Resolved (Blocked)') NOT NULL DEFAULT 'Pending',
+  pending_dedup_key VARCHAR(100) GENERATED ALWAYS AS (
+    CASE
+      WHEN status = 'Pending'
+        AND reported_by IS NOT NULL
+        AND (CASE WHEN report_type = 'resource' THEN resource_id ELSE reported_user_id END) IS NOT NULL
+      THEN CONCAT(
+        report_type,
+        ':',
+        CASE WHEN report_type = 'resource' THEN resource_id ELSE reported_user_id END,
+        ':',
+        reported_by
+      )
+      ELSE NULL
+    END
+  ) VIRTUAL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   resolved_at TIMESTAMP NULL,
+  UNIQUE KEY uq_reports_pending_dedup (pending_dedup_key),
   INDEX idx_reports_status (status),
+  INDEX idx_reports_type_status (report_type, status),
+  INDEX idx_reports_reported_user (reported_user_id),
+  INDEX idx_reports_duplicate_check (reported_by, report_type, resource_id, reported_user_id, status),
   CONSTRAINT fk_reports_resource
     FOREIGN KEY (resource_id) REFERENCES resources(id) ON DELETE SET NULL,
+  CONSTRAINT fk_reports_reported_user
+    FOREIGN KEY (reported_user_id) REFERENCES users(id) ON DELETE SET NULL,
   CONSTRAINT fk_reports_reporter
     FOREIGN KEY (reported_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -57,13 +57,17 @@ interface ResourceModRow extends RowDataPacket {
 
 interface ReportRow extends RowDataPacket {
   id: number;
+  report_type: 'resource' | 'student';
   resource_id: number | null;
-  resource_title: string;
+  resource_title: string | null;
+  reported_user_id: number | null;
+  reported_user_name: string | null;
+  reported_user_usn: string | null;
   reported_by: number | null;
   reporter_name: string | null;
   reporter_usn: string | null;
   reason: string;
-  status: 'Pending' | 'Dismissed' | 'Resolved (Removed)';
+  status: 'Pending' | 'Dismissed' | 'Resolved (Removed)' | 'Resolved (Blocked)';
   created_at: Date;
   resolved_at: Date | null;
 }
@@ -388,27 +392,73 @@ router.put('/resources/:resourceId/reject', async (req: AuthenticatedRequest, re
    3. REPORT MANAGEMENT
    ============================================================================ */
 
+const VALID_REPORT_STATUSES = new Set([
+  'Pending',
+  'Dismissed',
+  'Resolved (Removed)',
+  'Resolved (Blocked)',
+]);
+
+function formatAdminReport(r: ReportRow) {
+  const reportType = r.report_type || 'resource';
+  const reportedTarget =
+    reportType === 'student'
+      ? r.reported_user_name
+        ? `${r.reported_user_name}${r.reported_user_usn ? ` (${r.reported_user_usn})` : ''}`
+        : 'Unknown Student'
+      : r.resource_title || 'Unknown Resource';
+
+  return {
+    id: r.id,
+    reportType,
+    resourceId: r.resource_id,
+    resourceTitle: r.resource_title,
+    reportedUserId: r.reported_user_id,
+    reportedUserName: r.reported_user_name,
+    reportedUserUsn: r.reported_user_usn,
+    reportedTarget,
+    reportedById: r.reported_by,
+    reportedBy: r.reporter_name
+      ? `${r.reporter_name}${r.reporter_usn ? ` (${r.reporter_usn})` : ''}`
+      : 'Unknown',
+    reason: r.reason,
+    status: r.status,
+    reportedAt: r.created_at,
+    resolvedAt: r.resolved_at,
+  };
+}
+
 /**
  * GET /api/v1/admin/reports
  */
 router.get('/reports', async (req: AuthenticatedRequest, res: Response) => {
   const status = String(req.query.status ?? '').trim();
+  const reportType = String(req.query.type ?? '').trim().toLowerCase();
+  const conditions: string[] = [];
   const params: string[] = [];
-  let where = '';
 
-  if (status === 'Pending' || status === 'Dismissed' || status === 'Resolved (Removed)') {
-    where = 'WHERE rep.status = ?';
+  if (VALID_REPORT_STATUSES.has(status)) {
+    conditions.push('rep.status = ?');
     params.push(status);
   }
+  if (reportType === 'resource' || reportType === 'student') {
+    conditions.push('rep.report_type = ?');
+    params.push(reportType);
+  }
+
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
   try {
     const [rows] = await pool.query<ReportRow[]>(
-      `SELECT rep.id, rep.resource_id, rep.resource_title, rep.reported_by,
-              u.full_name AS reporter_name, sp.usn AS reporter_usn,
+      `SELECT rep.id, rep.report_type, rep.resource_id, rep.resource_title,
+              rep.reported_user_id, ru.full_name AS reported_user_name, rsp.usn AS reported_user_usn,
+              rep.reported_by, u.full_name AS reporter_name, sp.usn AS reporter_usn,
               rep.reason, rep.status, rep.created_at, rep.resolved_at
        FROM reports rep
        LEFT JOIN users u ON u.id = rep.reported_by
        LEFT JOIN student_profiles sp ON sp.user_id = u.id
+       LEFT JOIN users ru ON ru.id = rep.reported_user_id
+       LEFT JOIN student_profiles rsp ON rsp.user_id = ru.id
        ${where}
        ORDER BY rep.created_at DESC, rep.id DESC`,
       params
@@ -417,19 +467,7 @@ router.get('/reports', async (req: AuthenticatedRequest, res: Response) => {
     res.status(200).json({
       ok: true,
       count: rows.length,
-      reports: rows.map((r) => ({
-        id: r.id,
-        resourceId: r.resource_id,
-        resourceTitle: r.resource_title,
-        reportedById: r.reported_by,
-        reportedBy: r.reporter_name
-          ? `${r.reporter_name}${r.reporter_usn ? ` (${r.reporter_usn})` : ''}`
-          : 'Unknown',
-        reason: r.reason,
-        status: r.status,
-        reportedAt: r.created_at,
-        resolvedAt: r.resolved_at,
-      })),
+      reports: rows.map(formatAdminReport),
     });
   } catch {
     res.status(500).json({ ok: false, message: 'Failed to load reports.' });
@@ -448,12 +486,15 @@ router.get('/reports/:reportId', async (req: AuthenticatedRequest, res: Response
 
   try {
     const [rows] = await pool.query<ReportRow[]>(
-      `SELECT rep.id, rep.resource_id, rep.resource_title, rep.reported_by,
-              u.full_name AS reporter_name, sp.usn AS reporter_usn,
+      `SELECT rep.id, rep.report_type, rep.resource_id, rep.resource_title,
+              rep.reported_user_id, ru.full_name AS reported_user_name, rsp.usn AS reported_user_usn,
+              rep.reported_by, u.full_name AS reporter_name, sp.usn AS reporter_usn,
               rep.reason, rep.status, rep.created_at, rep.resolved_at
        FROM reports rep
        LEFT JOIN users u ON u.id = rep.reported_by
        LEFT JOIN student_profiles sp ON sp.user_id = u.id
+       LEFT JOIN users ru ON ru.id = rep.reported_user_id
+       LEFT JOIN student_profiles rsp ON rsp.user_id = ru.id
        WHERE rep.id = ?
        LIMIT 1`,
       [reportId]
@@ -466,19 +507,7 @@ router.get('/reports/:reportId', async (req: AuthenticatedRequest, res: Response
 
     res.status(200).json({
       ok: true,
-      report: {
-        id: r.id,
-        resourceId: r.resource_id,
-        resourceTitle: r.resource_title,
-        reportedById: r.reported_by,
-        reportedBy: r.reporter_name
-          ? `${r.reporter_name}${r.reporter_usn ? ` (${r.reporter_usn})` : ''}`
-          : 'Unknown',
-        reason: r.reason,
-        status: r.status,
-        reportedAt: r.created_at,
-        resolvedAt: r.resolved_at,
-      },
+      report: formatAdminReport(r),
     });
   } catch {
     res.status(500).json({ ok: false, message: 'Failed to load report details.' });
@@ -487,8 +516,8 @@ router.get('/reports/:reportId', async (req: AuthenticatedRequest, res: Response
 
 /**
  * PUT /api/v1/admin/reports/:reportId
- * Marks a report as 'Dismissed' or 'Resolved (Removed)'.
- * If 'Resolved (Removed)', also sets the linked resource's status to 'Removed'.
+ * Resolves a resource report ('Dismissed' | 'Resolved (Removed)')
+ * or a student report ('Dismissed' | 'Resolved (Blocked)').
  */
 router.put('/reports/:reportId', async (req: AuthenticatedRequest, res: Response) => {
   const reportId = parsePositiveInt(req.params.reportId);
@@ -498,54 +527,128 @@ router.put('/reports/:reportId', async (req: AuthenticatedRequest, res: Response
   }
 
   const nextStatus = String(req.body.status ?? '').trim();
-  if (nextStatus !== 'Dismissed' && nextStatus !== 'Resolved (Removed)') {
+  if (
+    nextStatus !== 'Dismissed' &&
+    nextStatus !== 'Resolved (Removed)' &&
+    nextStatus !== 'Resolved (Blocked)'
+  ) {
     res.status(400).json({
       ok: false,
-      message: "Report status must be 'Dismissed' or 'Resolved (Removed)'.",
+      message:
+        "Report status must be 'Dismissed', 'Resolved (Removed)', or 'Resolved (Blocked)'.",
     });
     return;
   }
 
   const connection = await pool.getConnection();
+  let inTx = false;
   try {
+    await connection.beginTransaction();
+    inTx = true;
+
     const [rows] = await connection.query<ReportRow[]>(
-      'SELECT id, resource_id, status FROM reports WHERE id = ? LIMIT 1',
+      'SELECT id, report_type, resource_id, reported_user_id, status FROM reports WHERE id = ? LIMIT 1 FOR UPDATE',
       [reportId]
     );
     const report = rows[0];
     if (!report) {
+      await connection.rollback();
+      inTx = false;
       res.status(404).json({ ok: false, message: 'Report not found.' });
       return;
     }
 
     if (report.status !== 'Pending') {
+      await connection.rollback();
+      inTx = false;
       res.status(409).json({ ok: false, message: 'This report has already been resolved.' });
       return;
     }
 
-    await connection.beginTransaction();
-
-    await connection.query(
-      'UPDATE reports SET status = ?, resolved_at = NOW() WHERE id = ?',
-      [nextStatus, reportId]
-    );
-
-    if (nextStatus === 'Resolved (Removed)' && report.resource_id) {
-      await connection.query(
-        "UPDATE resources SET status = 'Removed' WHERE id = ?",
-        [report.resource_id]
-      );
+    const reportType = report.report_type || 'resource';
+    if (reportType === 'resource' && nextStatus === 'Resolved (Blocked)') {
+      await connection.rollback();
+      inTx = false;
+      res.status(400).json({
+        ok: false,
+        message: 'Cannot block a user from a resource report.',
+      });
+      return;
+    }
+    if (reportType === 'student' && nextStatus === 'Resolved (Removed)') {
+      await connection.rollback();
+      inTx = false;
+      res.status(400).json({
+        ok: false,
+        message: 'Cannot remove a resource from a student report.',
+      });
+      return;
     }
 
+    if (nextStatus === 'Resolved (Blocked)') {
+      if (!report.reported_user_id) {
+        await connection.rollback();
+        inTx = false;
+        res.status(404).json({ ok: false, message: 'Reported student account not found.' });
+        return;
+      }
+      if (req.user && report.reported_user_id === req.user.id) {
+        await connection.rollback();
+        inTx = false;
+        res.status(400).json({ ok: false, message: 'You cannot block your own account.' });
+        return;
+      }
+
+      const [targetRows] = await connection.query<UserRoleRow[]>(
+        'SELECT id, role FROM users WHERE id = ? LIMIT 1 FOR UPDATE',
+        [report.reported_user_id]
+      );
+      const targetUser = targetRows[0];
+      if (!targetUser) {
+        await connection.rollback();
+        inTx = false;
+        res.status(404).json({ ok: false, message: 'Reported student account not found.' });
+        return;
+      }
+      if (targetUser.role !== 'student') {
+        await connection.rollback();
+        inTx = false;
+        res.status(403).json({
+          ok: false,
+          message: 'Forbidden: administrator accounts cannot be blocked.',
+        });
+        return;
+      }
+
+      await connection.query("UPDATE users SET is_active = FALSE WHERE id = ? AND role = 'student'", [
+        report.reported_user_id,
+      ]);
+    }
+
+    if (nextStatus === 'Resolved (Removed)' && report.resource_id) {
+      await connection.query("UPDATE resources SET status = 'Removed' WHERE id = ?", [
+        report.resource_id,
+      ]);
+    }
+
+    await connection.query('UPDATE reports SET status = ?, resolved_at = NOW() WHERE id = ?', [
+      nextStatus,
+      reportId,
+    ]);
+
     await connection.commit();
+    inTx = false;
 
     res.status(200).json({
       ok: true,
       message: `Report marked as ${nextStatus}.`,
       status: nextStatus,
+      reportType,
     });
   } catch {
-    await connection.rollback();
+    if (inTx) {
+      await connection.rollback().catch(() => {});
+    }
     res.status(500).json({ ok: false, message: 'Failed to update report.' });
   } finally {
     connection.release();

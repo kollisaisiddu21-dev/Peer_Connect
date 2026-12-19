@@ -392,10 +392,27 @@
     });
   }
 
-  async function fetchAdminReports(status = '') {
-    const qs = status ? `?status=${encodeURIComponent(status)}` : '';
+  async function fetchAdminReports(status = '', type = '') {
+    const params = new URLSearchParams();
+    if (status) params.set('status', status);
+    if (type) params.set('type', type);
+    const qs = params.toString() ? `?${params.toString()}` : '';
     const data = await apiRequest(`/admin/reports${qs}`, { method: 'GET' });
     return data && Array.isArray(data.reports) ? data.reports : [];
+  }
+
+  async function submitResourceReport(resourceId, payload) {
+    return apiRequest(`/reports/resources/${encodeURIComponent(resourceId)}`, {
+      method: 'POST',
+      body: payload
+    });
+  }
+
+  async function submitStudentReport(userId, payload) {
+    return apiRequest(`/reports/students/${encodeURIComponent(userId)}`, {
+      method: 'POST',
+      body: payload
+    });
   }
 
   async function fetchAdminReportById(reportId) {
@@ -972,6 +989,8 @@
     fetchAdminReports,
     fetchAdminReportById,
     resolveAdminReport,
+    submitResourceReport,
+    submitStudentReport,
     fetchAdminsList,
     promoteToAdmin,
     demoteAdmin,

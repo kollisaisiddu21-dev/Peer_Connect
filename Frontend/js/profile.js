@@ -144,7 +144,24 @@
           : { percentage: 0 };
         actionsEl.innerHTML = `
           <span class="badge badge-red" style="padding:8px 14px; font-size:0.82rem;">Skills Match: ${match.percentage}%</span>
+          ${
+            current && current.role === 'student'
+              ? `<button type="button" class="btn btn-outline btn-sm" id="report-student-btn">
+                   <i class="fa-regular fa-flag"></i> Report Student
+                 </button>`
+              : ''
+          }
         `;
+        const reportStuBtn = document.getElementById('report-student-btn');
+        if (reportStuBtn) {
+          reportStuBtn.addEventListener('click', () => {
+            UI.openReportModal({
+              type: 'student',
+              targetId: student.id,
+              targetLabel: `${student.fullName}${student.usn ? ` (${student.usn})` : ''}`
+            });
+          });
+        }
       }
 
       // About & Academic Details
