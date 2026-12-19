@@ -642,6 +642,9 @@
           </div>
           <div class="modal-body" id="pp-preview-body"></div>
           <div class="modal-footer">
+            <button type="button" class="btn btn-ghost btn-sm hidden" id="pp-preview-report-btn" style="margin-right:auto; color:var(--text-secondary);">
+              <i class="fa-regular fa-flag"></i> Report Resource
+            </button>
             <button type="button" class="btn btn-outline btn-sm" id="pp-preview-close-btn">Close</button>
             <button type="button" class="btn btn-primary btn-sm" id="pp-preview-download-btn">
               <i class="fa-solid fa-download"></i> Download File
@@ -711,6 +714,12 @@
     const subEl = document.getElementById('pp-preview-subtitle');
     const bodyEl = document.getElementById('pp-preview-body');
     const dlBtn = document.getElementById('pp-preview-download-btn');
+    const reportBtn = document.getElementById('pp-preview-report-btn');
+
+    if (reportBtn) {
+      reportBtn.classList.add('hidden');
+      reportBtn.onclick = null;
+    }
 
     titleEl.textContent = 'Loading Resource Preview...';
     subEl.textContent = '';
@@ -812,6 +821,159 @@
         downloadResource(resource.id);
       };
     }
+
+    if (
+      reportBtn &&
+      currentUser &&
+      currentUser.role === 'student' &&
+      Number(resource.uploadedById) !== Number(currentUser.id)
+    ) {
+      reportBtn.classList.remove('hidden');
+      reportBtn.onclick = () => {
+        openReportModal({
+          type: 'resource',
+          targetId: resource.id,
+          targetLabel: resource.title
+        });
+      };
+    }
+  }
+
+  /* --------------------------------------------------------------------------
+     Shared Report Modal (Resource & Student Reporting)
+     -------------------------------------------------------------------------- */
+  function ensureReportModal() {
+    let modal = document.getElementById('pp-report-modal');
+    if (!modal) {
+      modal = document.createElement('div');
+      modal.id = 'pp-report-modal';
+      modal.className = 'modal-backdrop';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      modal.setAttribute('aria-labelledby', 'pp-report-title');
+      modal.innerHTML = `
+        <div class="modal modal-sm">
+          <div class="modal-header">
+            <h3 class="modal-title" id="pp-report-title">Report Content</h3>
+            <button type="button" class="modal-close" id="pp-report-close" aria-label="Close">
+              <i class="fa-solid fa-xmark"></i>
+            </button>
+          </div>
+          <form id="pp-report-form" novalidate>
+            <div class="modal-body">
+              <p id="pp-report-subtitle" style="font-size:0.88rem; color:var(--text-secondary); margin-bottom:14px;"></p>
+              <div class="form-group">
+                <label for="pp-report-reason" class="form-label">Reason <span class="required">*</span></label>
+                <select id="pp-report-reason" class="form-select" required>
+                  <option value="">Select a reason</option>
+                  <option value="Inappropriate content">Inappropriate content</option>
+                  <option value="Copyright violation">Copyright violation</option>
+                  <option value="Incorrect or misleading information">Incorrect or misleading information</option>
+                  <option value="Spam or duplicate resource">Spam or duplicate resource</option>
+                  <option value="Broken or inaccessible resource">Broken or inaccessible resource</option>
+                  <option value="Other">Other</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom:8px;">
+                <label for="pp-report-details" class="form-label">Additional Details (Optional)</label>
+                <textarea id="pp-report-details" class="form-textarea" rows="3" maxlength="1000" placeholder="Share helpful context for the administrator..."></textarea>
+              </div>
+              <div class="error-text" id="pp-report-error"></div>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-outline btn-sm" id="pp-report-cancel">Cancel</button>
+              <button type="submit" class="btn btn-primary btn-sm" id="pp-report-submit">
+                <i class="fa-solid fa-flag"></i> Submit Report
+              </button>
+            </div>
+          </form>
+        </div>
+      `;
+      document.body.appendChild(modal);
+
+      const closeReport = () => closeModal('pp-report-modal');
+      document.getElementById('pp-report-close').onclick = closeReport;
+      document.getElementById('pp-report-cancel').onclick = closeReport;
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) closeReport();
+      });
+    }
+    return modal;
+  }
+
+  async function openReportModal({ type, targetId, targetLabel }) {
+    const currentUser = await S.fetchCurrentUser();
+    if (!currentUser) {
+      showToast('Please log in to submit a report.', 'warning');
+      setTimeout(() => {
+        const page = window.location.pathname.split('/').pop() || 'resources.html';
+        window.location.href = `login.html?redirect=${encodeURIComponent(page)}`;
+      }, 450);
+      return;
+    }
+
+    if (currentUser.role !== 'student') {
+      showToast('Only student accounts can submit reports.', 'warning');
+      return;
+    }
+
+    ensureReportModal();
+    const form = document.getElementById('pp-report-form');
+    const titleEl = document.getElementById('pp-report-title');
+    const subEl = document.getElementById('pp-report-subtitle');
+    const reasonEl = document.getElementById('pp-report-reason');
+    const detailsEl = document.getElementById('pp-report-details');
+    const errEl = document.getElementById('pp-report-error');
+    const submitBtn = document.getElementById('pp-report-submit');
+
+    const isStudentReport = type === 'student';
+    titleEl.textContent = isStudentReport ? 'Report Student' : 'Report Resource';
+    subEl.textContent = isStudentReport
+      ? `Reporting student profile: ${targetLabel || 'Student'}`
+      : `Reporting resource: ${targetLabel || 'Academic Resource'}`;
+    reasonEl.value = '';
+    detailsEl.value = '';
+    errEl.textContent = '';
+    submitBtn.disabled = false;
+    submitBtn.innerHTML = '<i class="fa-solid fa-flag"></i> Submit Report';
+
+    let isSubmitting = false;
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      if (isSubmitting) return;
+      errEl.textContent = '';
+
+      const reason = reasonEl.value.trim();
+      const details = detailsEl.value.trim();
+      if (!reason) {
+        errEl.textContent = 'Please select a reporting reason.';
+        return;
+      }
+
+      isSubmitting = true;
+      submitBtn.disabled = true;
+      submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Submitting...';
+
+      try {
+        if (isStudentReport) {
+          await S.submitStudentReport(targetId, { reason, details });
+        } else {
+          await S.submitResourceReport(targetId, { reason, details });
+        }
+        closeModal('pp-report-modal');
+        showToast('Report submitted for administrator review.', 'success');
+      } catch (err) {
+        const msg = (err && err.message) || 'Failed to submit report.';
+        errEl.textContent = msg;
+        showToast(msg, err && err.status === 409 ? 'warning' : 'error');
+      } finally {
+        isSubmitting = false;
+        submitBtn.disabled = false;
+        submitBtn.innerHTML = '<i class="fa-solid fa-flag"></i> Submit Report';
+      }
+    };
+
+    openModal('pp-report-modal');
   }
 
   async function downloadResource(resourceId) {
@@ -1004,6 +1166,7 @@
     requireAuth,
     initAppShell,
     previewResource,
-    downloadResource
+    downloadResource,
+    openReportModal
   };
 })(window);

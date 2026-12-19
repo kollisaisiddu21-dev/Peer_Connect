@@ -14,6 +14,7 @@ import notificationRoutes from './routes/notification.routes.js';
 import categoryRoutes from './routes/category.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 import statsRoutes from './routes/stats.routes.js';
+import reportRoutes from './routes/report.routes.js';
 import { InvalidFileTypeError } from './middleware/upload.middleware.js';
 
 const app = express();
@@ -118,6 +119,7 @@ app.use('/api/v1/notifications', notificationRoutes);
 app.use('/api/v1/categories', categoryRoutes);
 app.use('/api/v1/admin', adminRoutes);
 app.use('/api/v1/stats', statsRoutes);
+app.use('/api/v1/reports', reportRoutes);
 
 // Centralized error handler (handles Multer upload errors cleanly)
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

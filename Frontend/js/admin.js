@@ -27,6 +27,7 @@
     let currentTab = 'overview';
     let studentSearchQuery = '';
     let resourceStatusFilter = '';
+    let reportTypeFilter = '';
     let currentAdminUser = null;
     let latestDashboardData = null;
 
@@ -492,21 +493,27 @@
     async function renderReportsTab() {
       let reports = [];
       try {
-        reports = await S.fetchAdminReports();
+        reports = await S.fetchAdminReports('', reportTypeFilter);
       } catch (err) {
         UI.showToast((err && err.message) || 'Failed to load reports.', 'error');
       }
 
       tabContent.innerHTML = `
         <div class="table-card">
-          <div class="table-toolbar">
-            <h2 style="font-size:1.1rem;">Reported Academic Content (${reports.length})</h2>
+          <div class="table-toolbar" style="flex-wrap:wrap; gap:12px;">
+            <h2 style="font-size:1.1rem;">Moderation Reports (${reports.length})</h2>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn ${reportTypeFilter === '' ? 'btn-primary' : 'btn-outline'} btn-sm" data-report-filter="">All Reports</button>
+              <button type="button" class="btn ${reportTypeFilter === 'resource' ? 'btn-primary' : 'btn-outline'} btn-sm" data-report-filter="resource">Resource Reports</button>
+              <button type="button" class="btn ${reportTypeFilter === 'student' ? 'btn-primary' : 'btn-outline'} btn-sm" data-report-filter="student">Student Reports</button>
+            </div>
           </div>
           <div class="table-responsive">
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>Reported Resource</th>
+                  <th>Type</th>
+                  <th>Reported Target</th>
                   <th>Reported By</th>
                   <th>Reason</th>
                   <th>Status</th>
@@ -517,28 +524,47 @@
                 ${
                   reports.length
                     ? reports
-                        .map(
-                          (rep) => `
-                        <tr>
-                          <td><strong>${S.escapeHTML(rep.resourceTitle)}</strong><div style="font-size:0.76rem; color:var(--text-secondary);">${S.formatDate(rep.reportedAt)}</div></td>
-                          <td>${S.escapeHTML(rep.reportedBy)}</td>
-                          <td>${S.escapeHTML(rep.reason)}</td>
-                          <td><span class="badge ${rep.status === 'Pending' ? 'badge-warning' : 'badge-success'}">${S.escapeHTML(rep.status)}</span></td>
-                          <td>
-                            <div class="table-actions">
-                              <button type="button" class="btn btn-outline btn-sm" data-view-report="${rep.id}">Details</button>
-                              ${
-                                rep.status === 'Pending'
-                                  ? `<button type="button" class="btn btn-outline btn-sm" data-dismiss-report="${rep.id}">Dismiss</button>
-                                     <button type="button" class="btn btn-danger btn-sm" data-remove-reported="${rep.id}">Remove Resource</button>`
-                                  : `<span class="text-muted" style="font-size:0.82rem;">Resolved</span>`
-                              }
-                            </div>
-                          </td>
-                        </tr>`
-                        )
+                        .map((rep) => {
+                          const isStudent = rep.reportType === 'student';
+                          const targetTitle = isStudent
+                            ? S.escapeHTML(rep.reportedUserName || 'Unknown Student')
+                            : S.escapeHTML(rep.resourceTitle || 'Unknown Resource');
+                          const targetSub = isStudent && rep.reportedUserUsn
+                            ? `<span class="mono">${S.escapeHTML(rep.reportedUserUsn)}</span> • `
+                            : '';
+                          const actionBtn = isStudent
+                            ? `<button type="button" class="btn btn-danger btn-sm" data-block-reported="${rep.id}" data-target-name="${S.escapeHTML(rep.reportedUserName || 'this student')}">Block Student</button>`
+                            : `<button type="button" class="btn btn-danger btn-sm" data-remove-reported="${rep.id}">Remove Resource</button>`;
+
+                          return `
+                            <tr>
+                              <td>
+                                <span class="badge ${isStudent ? 'badge-red' : 'badge-gray'}">
+                                  ${isStudent ? 'Student' : 'Resource'}
+                                </span>
+                              </td>
+                              <td>
+                                <strong>${targetTitle}</strong>
+                                <div style="font-size:0.76rem; color:var(--text-secondary);">${targetSub}${S.formatDate(rep.reportedAt)}</div>
+                              </td>
+                              <td>${S.escapeHTML(rep.reportedBy)}</td>
+                              <td style="max-width:260px;">${S.escapeHTML(rep.reason)}</td>
+                              <td><span class="badge ${rep.status === 'Pending' ? 'badge-warning' : rep.status === 'Dismissed' ? 'badge-gray' : 'badge-success'}">${S.escapeHTML(rep.status)}</span></td>
+                              <td>
+                                <div class="table-actions">
+                                  <button type="button" class="btn btn-outline btn-sm" data-view-report="${rep.id}">Details</button>
+                                  ${
+                                    rep.status === 'Pending'
+                                      ? `<button type="button" class="btn btn-outline btn-sm" data-dismiss-report="${rep.id}">Dismiss</button>
+                                         ${actionBtn}`
+                                      : `<span class="text-muted" style="font-size:0.82rem;">Resolved</span>`
+                                  }
+                                </div>
+                              </td>
+                            </tr>`;
+                        })
                         .join('')
-                    : `<tr><td colspan="5" style="text-align:center; padding:28px; color:var(--text-secondary);">No content reports found.</td></tr>`
+                    : `<tr><td colspan="6" style="text-align:center; padding:28px; color:var(--text-secondary);">No moderation reports found.</td></tr>`
                 }
               </tbody>
             </table>
@@ -796,15 +822,23 @@
       }
 
       // Reports
+      const filterRepBtn = e.target.closest('[data-report-filter]');
+      if (filterRepBtn) {
+        reportTypeFilter = filterRepBtn.dataset.reportFilter || '';
+        await renderReportsTab();
+        return;
+      }
+
       const viewRep = e.target.closest('[data-view-report]');
       if (viewRep) {
         try {
           const rep = await S.fetchAdminReportById(viewRep.dataset.viewReport);
           if (rep) {
+            const label = rep.reportedTarget || rep.resourceTitle || rep.reportedUserName || 'Target';
             UI.showToast(
-              `Report #${rep.id}: "${rep.resourceTitle}" — ${rep.reason} (${rep.status})`,
+              `[${rep.reportType === 'student' ? 'Student' : 'Resource'}] Report #${rep.id}: "${label}" — ${rep.reason} (${rep.status})`,
               'info',
-              5000
+              6000
             );
           }
         } catch (err) {
@@ -815,12 +849,15 @@
 
       const dismissRep = e.target.closest('[data-dismiss-report]');
       if (dismissRep) {
+        if (dismissRep.disabled) return;
+        dismissRep.disabled = true;
         try {
           await S.resolveAdminReport(dismissRep.dataset.dismissReport, 'Dismissed');
           UI.showToast('Report dismissed.', 'info');
           await renderAll();
         } catch (err) {
           UI.showToast((err && err.message) || 'Failed to dismiss report.', 'error');
+          dismissRep.disabled = false;
         }
         return;
       }
@@ -840,6 +877,28 @@
               await renderAll();
             } catch (err) {
               UI.showToast((err && err.message) || 'Failed to resolve report.', 'error');
+            }
+          }
+        });
+        return;
+      }
+
+      const blockRep = e.target.closest('[data-block-reported]');
+      if (blockRep) {
+        const repId = blockRep.dataset.blockReported;
+        const targetName = blockRep.dataset.targetName || 'this student';
+        UI.confirmDialog({
+          title: 'Block Reported Student',
+          message: `Block "${targetName}"? Their account will be deactivated (is_active = false) so they cannot log in, and this report will be marked as Resolved (Blocked).`,
+          confirmLabel: 'Block Student',
+          confirmClass: 'btn-danger',
+          onConfirm: async () => {
+            try {
+              await S.resolveAdminReport(repId, 'Resolved (Blocked)');
+              UI.showToast('Reported student blocked and report resolved.', 'success');
+              await renderAll();
+            } catch (err) {
+              UI.showToast((err && err.message) || 'Failed to block reported student.', 'error');
             }
           }
         });

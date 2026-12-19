@@ -442,9 +442,23 @@
       `;
 
       document.getElementById('peer-modal-footer').innerHTML = `
+        <button type="button" class="btn btn-ghost btn-sm" id="peer-modal-report-btn" style="margin-right:auto; color:var(--text-secondary);">
+          <i class="fa-regular fa-flag"></i> Report Student
+        </button>
         <a href="profile.html?id=${encodeURIComponent(st.id)}" class="btn btn-outline btn-sm">Open Full Profile Page</a>
         ${renderConnectionButton(st)}
       `;
+
+      const peerReportBtn = document.getElementById('peer-modal-report-btn');
+      if (peerReportBtn) {
+        peerReportBtn.addEventListener('click', () => {
+          UI.openReportModal({
+            type: 'student',
+            targetId: st.id,
+            targetLabel: `${st.fullName}${st.usn ? ` (${st.usn})` : ''}`
+          });
+        });
+      }
 
       UI.openModal('peer-detail-modal');
     }

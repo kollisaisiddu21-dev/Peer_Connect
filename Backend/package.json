@@ -11,7 +11,8 @@
     "db:init": "tsx src/database/initSchema.ts",
     "admin:init": "tsx src/database/initAdmin.ts",
     "categories:init": "tsx src/database/initCategories.ts",
-    "db:migrate-super-admin": "tsx src/database/migrateSuperAdmin.ts"
+    "db:migrate-super-admin": "tsx src/database/migrateSuperAdmin.ts",
+    "db:migrate-reports": "tsx src/database/migrateReports.ts"
   },
   "keywords": [],
   "author": "",
