@@ -1,0 +1,96 @@
+Peer_Connect Phase 2 — Verification & Terminal Evidence Log
+Timestamp (UTC): 2026-12-19T15:15:07.332Z
+
+=== 1. SELENIUM REPORTING TEST RUN 1 ===
+PS Peer_Connect\SeleniumTests> .\.venv\Scripts\python.exe .\test_reporting.py
+====================================================================================================
+Running Reporting E2E Selenium Tests against: http://localhost:8080
+PASS: Test student logged in
+PASS [Test 1a]: Resource Library Report button visible for other's resource and hidden for own resource
+PASS [Test 1b]: Profile Report Student button visible on other profile and hidden on own profile
+PASS [Test 1c]: Peer Details modal Report Student button visible
+PASS [Test 2a]: Student report submitted via modal and confirmation toast displayed
+PASS [Test 2b]: Resource report submitted via modal and confirmation toast displayed
+PASS [Test 2c]: Both resource and student reports visible in Admin Reports interface & details verified
+ALL REPORTING SELENIUM TESTS PASSED.
+----------------------------------------------------------------------------------------------------
+Run #1 Summary | Exit Code: 0 | Passed: 6 | Failed: 0 | Skipped: 0
+----------------------------------------------------------------------------------------------------
+
+=== 2. SELENIUM REPORTING TEST RUN 2 ===
+PS Peer_Connect\SeleniumTests> .\.venv\Scripts\python.exe .\test_reporting.py
+====================================================================================================
+Running Reporting E2E Selenium Tests against: http://localhost:8080
+PASS: Test student logged in
+PASS [Test 1a]: Resource Library Report button visible for other's resource and hidden for own resource
+PASS [Test 1b]: Profile Report Student button visible on other profile and hidden on own profile
+PASS [Test 1c]: Peer Details modal Report Student button visible
+PASS [Test 2a]: Student report submitted via modal and confirmation toast displayed
+PASS [Test 2b]: Resource report submitted via modal and confirmation toast displayed
+PASS [Test 2c]: Both resource and student reports visible in Admin Reports interface & details verified
+ALL REPORTING SELENIUM TESTS PASSED.
+----------------------------------------------------------------------------------------------------
+Run #2 Summary | Exit Code: 0 | Passed: 6 | Failed: 0 | Skipped: 0
+----------------------------------------------------------------------------------------------------
+
+=== 3. BACKEND TYPECHECK & BUILD ===
+PS Peer_Connect\Backend> npm run typecheck; npm run build
+====================================================================================================
+
+> backend@1.0.0 typecheck
+> tsc --noEmit
+
+> backend@1.0.0 build
+> tsc
+----------------------------------------------------------------------------------------------------
+Typecheck Exit: 0 | Build Exit: 0 | Status: PASS
+
+=== 4. FRONTEND JS SYNTAX & PYTHON COMPILATION ===
+PS Peer_Connect> node --check Frontend\js\*.js; python -m py_compile SeleniumTests\*.py
+====================================================================================================
+PASS node --check Frontend/js/admin.js
+PASS node --check Frontend/js/auth.js
+PASS node --check Frontend/js/bookmarks.js
+PASS node --check Frontend/js/dashboard.js
+PASS node --check Frontend/js/loader.js
+PASS node --check Frontend/js/main.js
+PASS node --check Frontend/js/my-uploads.js
+PASS node --check Frontend/js/peers.js
+PASS node --check Frontend/js/profile.js
+PASS node --check Frontend/js/resources.js
+PASS node --check Frontend/js/storage.js
+PASS node --check Frontend/js/upload.js
+PASS py_compile SeleniumTests/test_form.py, test_peer_connect.py, test_reporting.py
+----------------------------------------------------------------------------------------------------
+JS Files Checked: 12 | Python Files Compiled: 3 | Exit Code: 0
+
+=== 5. GIT VALIDATION ===
+PS Peer_Connect> git diff --check; git status --short; git log -n 3 --oneline
+====================================================================================================
+git diff --check: PASS (exit 0)
+--- git status --short ---
+ M README.md
+R  SeleniumTests/Documentation/screenshots/reporting/admin-report-details.png -> SeleniumTests/screenshots/admin-report-details.png
+R  SeleniumTests/Documentation/screenshots/reporting/admin-reports-dashboard.png -> SeleniumTests/screenshots/admin-reports-dashboard.png
+R  SeleniumTests/Documentation/screenshots/reporting/peer-details-report-button.png -> SeleniumTests/screenshots/peer-details-report-button.png
+R  SeleniumTests/Documentation/screenshots/reporting/resource-report-button.png -> SeleniumTests/screenshots/resource-report-button.png
+R  SeleniumTests/Documentation/screenshots/reporting/resource-report-modal.png -> SeleniumTests/screenshots/resource-report-modal.png
+R  SeleniumTests/Documentation/screenshots/reporting/student-report-button.png -> SeleniumTests/screenshots/student-report-button.png
+ M SeleniumTests/test_reporting.py
+?? Documentation/
+--- git log -n 3 --oneline ---
+065129f updated project structure
+73faa99 docs: document reporting system and add E2E tests
+cfd045a Merge pull request #2 from kollisaisiddu21-dev/feature/reporting-system-audit
+
+=== 6. PRODUCTION READ-ONLY SMOKE PROBE ===
+PS Peer_Connect> node <production-read-only-smoke-probe>
+====================================================================================================
+FE / | HTTP 200 | 539ms | <!DOCTYPE html> <html lang="en"> <head> <meta charset="UTF-8"> <meta name="viewport" conten
+FE Proxy /health | HTTP 200 | 1214ms | {"ok":true,"status":"up","service":"peer-portal-backend","environment":"production","timestamp"
+FE Proxy /health/db | HTTP 200 | 1945ms | {"ok":true,"database":"connected","dbName":"peer_portal","timestamp":"2026-12-19T15:12:01.347Z"
+FE Proxy /admin/reports (unauth) | HTTP 401 | 396ms | {"ok":false,"message":"Authentication required."}
+BE POST /reports/resources/1 (Origin OK, no auth) | HTTP 401 | 839ms | {"ok":false,"message":"Authentication required."}
+BE POST /reports/students/1 (no Origin) | HTTP 403 | 583ms | {"ok":false,"message":"Forbidden: invalid or untrusted request origin."}
+----------------------------------------------------------------------------------------------------
+Production Read-Only Smoke Probe Exit: 0

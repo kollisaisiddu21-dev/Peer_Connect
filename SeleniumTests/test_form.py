@@ -4,7 +4,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
-SCREENSHOT_DIR = os.path.join(os.path.dirname(__file__), "screenshots")
+SCREENSHOT_DIR = os.path.join(os.path.dirname(__file__), "UI_ss")
 os.makedirs(SCREENSHOT_DIR, exist_ok=True)
 
 options = webdriver.ChromeOptions()

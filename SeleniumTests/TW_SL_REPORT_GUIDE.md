@@ -25,7 +25,7 @@ This guide contains everything needed to complete **Expt. 5 (Testing)** and upda
   ```text
   TEST PASSED: Form submitted and success message verified.
   ```
-- **Screenshot Saved:** `SeleniumTests/screenshots/practice_form_result.png`
+- **Screenshot Saved:** `SeleniumTests/UI_ss/practice_form_result.png`
 
 ### B. Peer Connect Automated Test Suite (`SeleniumTests/test_peer_connect.py`)
 - **Target URL:** `https://peerconnect-pi.vercel.app`
@@ -47,7 +47,7 @@ This guide contains everything needed to complete **Expt. 5 (Testing)** and upda
   PASS [TC-10b]: Temporary test resource deleted cleanly from My Uploads
   ALL PEER CONNECT SELENIUM TESTS PASSED.
   ```
-- **Screenshots Saved in `SeleniumTests/screenshots/` (each captured after a 10-second render wait):**
+- **Screenshots Saved in `SeleniumTests/UI_ss/` (each captured after a 10-second render wait):**
   - `01_landing_page.png`
   - `02_login_validation.png`
   - `03_signup_usn_validation.png`

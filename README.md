@@ -141,9 +141,18 @@ Peer_Connect/
 │   ├── vercel.json                      # Frontend proxy (/api/(.*) -> backend/api/$1)
 │   ├── *.html                           # 12 application pages
 │   ├── assets/icons/logo.svg            # Brand icon
-│   ├── css/                             # 8 modular & responsive stylesheets
-│   └── js/                              # 11 modular frontend scripts
+│   ├── css/                             # 9 modular & responsive stylesheets
+│   └── js/                              # 12 modular frontend scripts
+├── SeleniumTests/
+│   ├── test_form.py                     # Practice form verification script
+│   ├── test_peer_connect.py             # Core Peer Connect Selenium suite
+│   ├── test_reporting.py                # Reporting UI & admin E2E suite
+│   ├── TW_SL_REPORT_GUIDE.md            # Testing & lab report evidence guide
+│   ├── UI_ss/                           # Captured UI screenshots (17 PNGs)
+│   └── Terminal_ss/
+│       └── terminal-evidence/           # Terminal verification screenshots & log
 ├── .gitignore                           # Root ignore rules
+├── PROJECT_DEEP_DIVE.md                 # Full technical architecture reference
 └── README.md                            # Project documentation
 ```
 
@@ -350,15 +359,17 @@ Get-ChildItem -Path "Frontend\js\*.js" | ForEach-Object { node --check $_.FullNa
 
 ---
 
-## 12. Screenshots
+## 12. Screenshots & Verification Evidence
 
-Reporting workflow screenshots (captured using controlled demo test accounts) are available in [`Documentation/screenshots/reporting/`](Documentation/screenshots/reporting/):
-- [`resource-report-button.png`](Documentation/screenshots/reporting/resource-report-button.png) — Resource Library card **Report** button
-- [`resource-report-modal.png`](Documentation/screenshots/reporting/resource-report-modal.png) — Shared reporting modal with reason and optional details
-- [`student-report-button.png`](Documentation/screenshots/reporting/student-report-button.png) — Student Profile **Report Student** button
-- [`peer-details-report-button.png`](Documentation/screenshots/reporting/peer-details-report-button.png) — Peer Details modal **Report Student** action
-- [`admin-reports-dashboard.png`](Documentation/screenshots/reporting/admin-reports-dashboard.png) — Admin Reports tab showing resource and student reports
-- [`admin-report-details.png`](Documentation/screenshots/reporting/admin-report-details.png) — Admin report details and moderation actions
+Reporting workflow UI screenshots (captured using controlled demo test accounts) are stored in [`SeleniumTests/UI_ss/`](SeleniumTests/UI_ss/):
+- [`resource-report-button.png`](SeleniumTests/UI_ss/resource-report-button.png) — Resource Library card **Report** button
+- [`resource-report-modal.png`](SeleniumTests/UI_ss/resource-report-modal.png) — Shared reporting modal with reason and optional details
+- [`student-report-button.png`](SeleniumTests/UI_ss/student-report-button.png) — Student Profile **Report Student** button
+- [`peer-details-report-button.png`](SeleniumTests/UI_ss/peer-details-report-button.png) — Peer Details modal **Report Student** action
+- [`admin-reports-dashboard.png`](SeleniumTests/UI_ss/admin-reports-dashboard.png) — Admin Reports tab showing resource and student reports
+- [`admin-report-details.png`](SeleniumTests/UI_ss/admin-report-details.png) — Admin report details and moderation actions
+
+Terminal verification screenshots and the raw execution log are stored in [`SeleniumTests/Terminal_ss/terminal-evidence/`](SeleniumTests/Terminal_ss/terminal-evidence/) (including [`selenium-test-results.txt`](SeleniumTests/Terminal_ss/terminal-evidence/selenium-test-results.txt)).
 
 ---
 

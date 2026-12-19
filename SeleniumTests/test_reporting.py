@@ -23,7 +23,7 @@ if not all([REPORTER_USN, REPORTER_PASS, ADMIN_EMAIL, ADMIN_PASS, OTHER_STUDENT_
     )
 
 SCREENSHOT_DIR = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "Documentation", "screenshots", "reporting")
+    os.path.join(os.path.dirname(__file__), "UI_ss")
 )
 if CAPTURE_SCREENSHOTS:
     os.makedirs(SCREENSHOT_DIR, exist_ok=True)
@@ -67,7 +67,7 @@ try:
     # Test 1a: Resource Library reporting button visibility
     driver.get(f"{BASE_URL}/resources.html")
     other_report_btn = wait.until(
-        EC.presence_of_element_located(
+        EC.visibility_of_element_located(
             (By.CSS_SELECTOR, f"[data-report-resource='{OTHER_RESOURCE_ID}']")
         )
     )

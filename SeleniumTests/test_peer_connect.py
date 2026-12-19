@@ -7,7 +7,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
 BASE_URL = os.environ.get("PEER_CONNECT_URL", "https://peerconnect-pi.vercel.app").rstrip("/")
-SCREENSHOT_DIR = os.path.join(os.path.dirname(__file__), "screenshots")
+SCREENSHOT_DIR = os.path.join(os.path.dirname(__file__), "UI_ss")
 os.makedirs(SCREENSHOT_DIR, exist_ok=True)
 
 options = webdriver.ChromeOptions()
