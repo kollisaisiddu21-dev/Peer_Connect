@@ -36,7 +36,8 @@ College students frequently rely on scattered chat groups and unindexed drives t
 ## 2. Implemented Features
 
 - **Authentication & Session Security:** Student registration with USN format validation (`^[0-9]{2}[A-Z]{2}[0-9]{2}[A-Z]{3}[0-9]{3}$`), login via Email or USN, `bcrypt` password hashing, JWT tokens in HTTP-only cookies, login/registration rate limiting (`express-rate-limit`), and browser back-forward cache (`pageshow`) checks on protected pages.
-- **Student Profiles:** Editable personal/academic profile (`college`, `department`, `semester`, `academicYear`, `about`, `learningGoals`), skills (`language` and `technical`), interests, and CRUD management for student projects.
+- **Student Profiles & Avatars:** Editable personal/academic profile (`college`, `department`, `semester`, `academicYear`, `about`, `learningGoals`), skills (`language` and `technical`), interests, CRUD management for student projects, and private Supabase-hosted profile avatar upload/removal (`<= 5 MB` `PNG`/`JPG`/`JPEG`/`WEBP`) during registration and profile editing.
+- **Global Loading Screen (`loader.js` / `loader.css`):** Branded `#pp-page-loader` overlay tracking page transitions and active API requests.
 - **Student Dashboard:** Live KPIs (resources, uploads, bookmarks, connections), recent resources, skill-matched peer recommendations, incoming connection requests, and notifications.
 - **Academic Resource Library:** Live search (`q`), multi-filter discovery (department, semester, subject, category, date range, sorting), inline PDF preview (`415` handled for non-PDFs), tracked downloads, and visibility enforcement (`Public`, `Department Only`, `Private`, `Removed`).
 - **Cloud Resource Uploads (Supabase Storage):** Direct browser-to-Supabase signed uploads up to **10 MB** (`PDF`, `DOC`, `DOCX`, `PPT`, `PPTX`), server-side metadata/size/MIME verification, short-lived (`60s`) signed preview/download URLs, and transactional deletion.
@@ -135,6 +136,7 @@ Peer_Connect/
 │       ├── services/
 │       │   └── supabaseStorage.ts       # Server-only Supabase Storage helpers
 │       └── utils/
+│           ├── avatarHelper.ts          # Avatar validation, signed URLs & path checks
 │           ├── jwt.ts                   # JWT sign & verify utilities
 │           └── peerHelper.ts            # Public profile hydration helpers
 ├── Frontend/
@@ -186,8 +188,8 @@ Defined in [Database/schema.sql](Database/schema.sql):
 | Prefix | Route File | Purpose |
 | --- | --- | --- |
 | `/api/v1/health` | `health.routes.ts` | Server health (`GET /health`) and database check (`GET /health/db`) |
-| `/api/v1/auth` | `auth.routes.ts` | Student registration, login (Email/USN), logout, current user (`/me`) |
-| `/api/v1/profiles` | `profile.routes.ts` | Own/public profile fetch, profile update, skills, interests, projects |
+| `/api/v1/auth` | `auth.routes.ts` | Student registration (with optional `/register/avatar-upload-url`), login (Email/USN), logout, current user (`/me`) |
+| `/api/v1/profiles` | `profile.routes.ts` | Own/public profile fetch, profile update, avatar upload/delete/view (`/me/avatar*`, `/:userId/avatar`), skills, interests, projects |
 | `/api/v1/resources` | `resource.routes.ts` | Signed upload URL (`/upload-url`), upload confirm (`/confirm`), local upload (`POST /`), search/filter, `/mine`, details, preview, download, update, delete |
 | `/api/v1/bookmarks` | `bookmark.routes.ts` | List, add, and remove bookmarks |
 | `/api/v1/peers` | `peer.routes.ts` | Peer discovery with filters and skill/interest match suggestions |
@@ -376,14 +378,12 @@ Terminal verification screenshots and the raw execution log are stored in [`Sele
 ## 13. Current Limitations & Future Improvements
 
 ### Current Limitations
-- Profile avatar images selected during signup are previewed locally in the browser and are not persisted on the backend (initials are displayed).
 - Password reset / forgot-password email delivery is not implemented (no SMTP integration).
 - Real-time peer chat/messaging is not included; peer collaboration uses profile discovery and connection requests.
 
 ### Future Improvements
 - Real-time study group messaging and resource comments/ratings.
 - Email verification and token-based password recovery.
-- Server-side profile avatar storage in Supabase Storage.
 - Resource pagination and expanded moderation audit history.
 
 ---

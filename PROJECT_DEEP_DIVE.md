@@ -193,6 +193,7 @@ Peer_Connect/
 │       │   ├── initSchema.ts               # Reads Database/schema.sql and creates tables safely
 │       │   ├── initCategories.ts           # Idempotently seeds 6 default resource categories
 │       │   ├── initAdmin.ts                # Creates/updates protected Super Admin from env vars
+│       │   ├── migrateReports.ts           # Idempotently migrates reports table & pending_dedup_key
 │       │   └── migrateSuperAdmin.ts        # Adds is_super_admin column & marks owner admin
 │       ├── middleware/
 │       │   ├── auth.middleware.ts          # requireAuth, optionalAuth, requireRole, requireSuperAdmin
@@ -200,57 +201,69 @@ Peer_Connect/
 │       │   └── upload.middleware.ts        # Allowed extensions/MIME constants & local Multer diskStorage
 │       ├── routes/
 │       │   ├── admin.routes.ts             # Admin dashboard, student block/unblock, moderation, categories, reports, Super Admin
-│       │   ├── auth.routes.ts              # /register, /login, /logout, /me + cookie options
+│       │   ├── auth.routes.ts              # /register (+ avatar upload URL), /login, /logout, /me
 │       │   ├── bookmark.routes.ts          # GET/POST/DELETE bookmarks with visibility enforcement
 │       │   ├── category.routes.ts          # Public active categories endpoint
 │       │   ├── connection.routes.ts        # Accepted connections, incoming requests, send/accept/reject/remove
 │       │   ├── health.routes.ts            # /health and /health/db (SELECT 1)
 │       │   ├── notification.routes.ts      # List user notifications & mark as read
 │       │   ├── peer.routes.ts              # Student discovery filters & weighted match suggestions
-│       │   ├── profile.routes.ts           # Own/public profile, skills, interests, projects CRUD
+│       │   ├── profile.routes.ts           # Own/public profile, avatar upload/view/delete, skills, interests, projects CRUD
+│       │   ├── report.routes.ts            # Student-submitted resource & student reporting endpoints
 │       │   ├── resource.routes.ts          # Signed upload-url/confirm, local upload, search, preview, download, edit, delete
 │       │   └── stats.routes.ts             # Public aggregate platform statistics
 │       ├── services/
 │       │   └── supabaseStorage.ts          # Server-only Supabase client (signed URLs, info, remove)
 │       └── utils/
-│           ├── jwt.ts                      # signAuthToken and verifyAuthToken
+│           ├── avatarHelper.ts             # Avatar validation (5 MB, PNG/JPG/WEBP), signed URLs & path regex
+│           ├── jwt.ts                      # signAuthToken, verifyAuthToken, and avatar upload tokens
 │           └── peerHelper.ts               # Batch profile hydration & calculatePeerMatch()
-└── Frontend/
-    ├── vercel.json                         # Same-origin proxy rewrite /api/(.*) -> backend/api/$1
-    ├── index.html                          # Landing page with live stats, categories, workflow
-    ├── about.html                          # Project problem statement, objectives, architecture
-    ├── login.html                          # Student login form (Email/USN) + forgot-password modal
-    ├── signup.html                         # Student registration with USN validation & skill chips
-    ├── dashboard.html                      # Authenticated student workspace overview
-    ├── resources.html                      # Academic Resource Library (search, filters, preview, bookmark)
-    ├── upload-resource.html                # Resource upload form & dropzone
-    ├── my-uploads.html                     # Manage own uploaded resources (view, edit, delete)
-    ├── bookmarks.html                      # Saved bookmarked resources
-    ├── peer-connect.html                   # Peer discovery, match suggestions, requests, connections
-    ├── profile.html                        # Student profile view/edit, skills, interests, projects
-    ├── admin.html                          # Admin login gate & Admin/Super Admin console
-    ├── assets/icons/logo.svg               # SVG brand logo used as favicon
-    ├── css/
-    │   ├── style.css                       # Global CSS variables, typography, buttons, navbar, modals, .form-grid-2
-    │   ├── auth.css                        # Split auth layout with sticky desktop brand panel
-    │   ├── dashboard.css                   # App shell, collapsible/scrollable sidebar, topbar, KPIs
-    │   ├── resources.css                   # Resource filter bar, cards, upload dropzone, preview iframe
-    │   ├── peers.css                       # Peer cards, match badges, skill tags, request items
-    │   ├── profile.css                     # Profile hero banner, info grid, project cards
-    │   ├── admin.css                       # Admin login gate, data tables, category grid
-    │   └── responsive.css                  # Tablet/mobile breakpoints (1120px, 960px, 768px, 520px)
-    └── js/
-        ├── storage.js                      # Central API client (apiRequest), Supabase upload/blob helpers, USN/match/format utils
-        ├── main.js                         # Shared app shell, auth/bfcache guards, notifications, preview/download modal, landing stats
-        ├── auth.js                         # Login & signup form validation, USN normalization, chip selectors
-        ├── dashboard.js                    # Loads student KPIs, recent resources, suggestions, incoming requests, notifications
-        ├── resources.js                    # Category pills, debounced search, filters, sorting, bookmark toggling
-        ├── upload.js                       # Drag-drop file validation & 3-step Supabase signed upload flow
-        ├── my-uploads.js                   # Lists own uploads, metadata edit modal, delete confirmation
-        ├── bookmarks.js                    # Lists & filters bookmarks, remove bookmark action
-        ├── peers.js                        # Peer filters, match sort, profile modal, connection request actions
-        ├── profile.js                      # Own/public profile rendering, edit modal, skill/interest/project CRUD
-        └── admin.js                        # Admin auth gate, dashboard KPIs, student/resource/category/report/Super Admin tabs
+├── Frontend/
+│   ├── vercel.json                         # Same-origin proxy rewrite /api/(.*) -> backend/api/$1
+│   ├── index.html                          # Landing page with live stats, categories, workflow
+│   ├── about.html                          # Project problem statement, objectives, architecture
+│   ├── login.html                          # Student login form (Email/USN) + forgot-password modal
+│   ├── signup.html                         # Student registration with USN validation, optional avatar & skill chips
+│   ├── dashboard.html                      # Authenticated student workspace overview
+│   ├── resources.html                      # Academic Resource Library (search, filters, preview, bookmark, report)
+│   ├── upload-resource.html                # Resource upload form & dropzone
+│   ├── my-uploads.html                     # Manage own uploaded resources (view, edit, delete)
+│   ├── bookmarks.html                      # Saved bookmarked resources
+│   ├── peer-connect.html                   # Peer discovery, match suggestions, requests, connections, report student
+│   ├── profile.html                        # Student profile view/edit, avatar upload/remove, skills, interests, projects
+│   ├── admin.html                          # Admin login gate & Admin/Super Admin console
+│   ├── assets/icons/logo.svg               # SVG brand logo used as favicon
+│   ├── css/
+│   │   ├── style.css                       # Global CSS variables, typography, buttons, navbar, modals, .form-grid-2
+│   │   ├── auth.css                        # Split auth layout with sticky desktop brand panel
+│   │   ├── dashboard.css                   # App shell, collapsible/scrollable sidebar, topbar, KPIs
+│   │   ├── loader.css                      # Global #pp-page-loader overlay & spinner animations
+│   │   ├── resources.css                   # Resource filter bar, cards, upload dropzone, preview iframe
+│   │   ├── peers.css                       # Peer cards, match badges, skill tags, request items
+│   │   ├── profile.css                     # Profile hero banner, info grid, project cards
+│   │   ├── admin.css                       # Admin login gate, data tables, category grid
+│   │   └── responsive.css                  # Tablet/mobile breakpoints (1120px, 960px, 768px, 520px)
+│   └── js/
+│       ├── storage.js                      # Central API client (apiRequest), Supabase upload/blob helpers, USN/match/format utils
+│       ├── loader.js                       # Global page-transition & request-tracked loading overlay (PeerPortalLoader)
+│       ├── main.js                         # Shared app shell, auth/bfcache guards, notifications, preview/download/report modals, landing stats
+│       ├── auth.js                         # Login & signup form validation, USN normalization, avatar upload, chip selectors
+│       ├── dashboard.js                    # Loads student KPIs, recent resources, suggestions, incoming requests, notifications
+│       ├── resources.js                    # Category pills, debounced search, filters, sorting, bookmark & report actions
+│       ├── upload.js                       # Drag-drop file validation & 3-step Supabase signed upload flow
+│       ├── my-uploads.js                   # Lists own uploads, metadata edit modal, delete confirmation
+│       ├── bookmarks.js                    # Lists & filters bookmarks, remove bookmark action
+│       ├── peers.js                        # Peer filters, match sort, profile modal (with Report Student), connection actions
+│       ├── profile.js                      # Own/public profile rendering, avatar upload/remove, edit modal, skill/interest/project CRUD
+│       └── admin.js                        # Admin auth gate, dashboard KPIs, student/resource/category/report/Super Admin tabs
+└── SeleniumTests/
+    ├── test_form.py                        # Practice form Selenium verification script
+    ├── test_peer_connect.py                # Core Peer Connect E2E Selenium suite
+    ├── test_reporting.py                   # Reporting UI & admin moderation E2E Selenium suite
+    ├── TW_SL_REPORT_GUIDE.md               # Testing & lab report evidence guide
+    ├── UI_ss/                              # Captured UI screenshots (17 PNGs)
+    └── Terminal_ss/
+        └── terminal-evidence/              # Terminal verification screenshots & selenium-test-results.txt
 ```
 
 ---
@@ -258,10 +271,11 @@ Peer_Connect/
 ## 6. Frontend Implementation
 
 ### Structure & How HTML, CSS, and JS Work Together
-- Every page loads `css/style.css` and `css/responsive.css` (plus page-specific CSS such as `auth.css`, `dashboard.css`, `resources.css`, `peers.css`, `profile.css`, `admin.css`), Font Awesome 6, Google Fonts, and three ordered scripts:
+- Every page loads `css/style.css`, `css/loader.css`, and `css/responsive.css` (plus page-specific CSS such as `auth.css`, `dashboard.css`, `resources.css`, `peers.css`, `profile.css`, `admin.css`), Font Awesome 6, Google Fonts, and ordered scripts:
   1. `js/storage.js` (defines `window.PeerPortalStorage`)
-  2. `js/main.js` (defines `window.PeerPortalUI`, shared shell, modals, and `initHomePage()`)
-  3. The page controller (`auth.js`, `dashboard.js`, `resources.js`, `upload.js`, `my-uploads.js`, `bookmarks.js`, `peers.js`, `profile.js`, or `admin.js`).
+  2. `js/loader.js` (defines `window.PeerPortalLoader` for `#pp-page-loader` overlay transitions and API request tracking)
+  3. `js/main.js` (defines `window.PeerPortalUI`, shared shell, preview/report/confirm modals, and `initHomePage()`)
+  4. The page controller (`auth.js`, `dashboard.js`, `resources.js`, `upload.js`, `my-uploads.js`, `bookmarks.js`, `peers.js`, `profile.js`, or `admin.js`).
 
 ### Navigation, Authentication State & Protected Pages
 - **`PeerPortalUI.initAppShell()` in `Frontend/js/main.js`:**
@@ -287,7 +301,7 @@ Peer_Connect/
 3. **CORS:** Validates `Origin` against `allowedOrigins` (parsed from comma-separated `CLIENT_ORIGIN`, plus `localhost:5500` / `127.0.0.1:5500` in non-production) with `credentials: true`.
 4. **Parsers:** `express.json()` and `cookieParser()`.
 5. **Production Origin Validation (CSRF Defense):** For `POST`, `PUT`, `PATCH`, and `DELETE` when `NODE_ENV === 'production'` (skipping `OPTIONS`), `extractRequestOrigin()` parses `Origin` (or `Referer` fallback) via `new URL(...).origin` and rejects missing, malformed, or untrusted origins with HTTP `403`.
-6. **Route Mounting:** Mounts 11 routers under `/api/v1/*`.
+6. **Route Mounting:** Mounts 12 routers under `/api/v1/*` (including `/api/v1/reports`).
 7. **Centralized Error Handler:** Maps `MulterError` (`LIMIT_FILE_SIZE` → `413`), `InvalidFileTypeError` (`400`), `'Not allowed by CORS'` (`403`), and unexpected errors (`500` without leaking stack traces or SQL details).
 
 ### Local Server vs. Vercel Serverless
@@ -334,7 +348,7 @@ erDiagram
 9. **`resources`**: `id` (PK), `title`, `description`, `department`, `semester`, `subject`, `category_id` (FK → `categories.id` RESTRICT), `file_type`, `file_name`, `file_path` (stores Supabase key `resources/<uid>/...` or local `uploads/resources/...`), `file_size`, `keywords` (`JSON`), `visibility` (`ENUM('Public','Department Only','Private')`), `status` (`ENUM('Published','Removed')`), `downloads`, `uploaded_by` (FK → `users.id` CASCADE), `created_at`, `updated_at`. Indexes: `idx_resources_dept_sem`, `idx_resources_category`, `idx_resources_uploader`, `idx_resources_status_vis`, `FULLTEXT ftx_resources_search`.
 10. **`bookmarks`**: Composite PK `(user_id, resource_id)`, `created_at`, FKs → `users.id`, `resources.id` (CASCADE).
 11. **`connections`**: `id` (PK), `from_user_id` (FK), `to_user_id` (FK), `status` (`ENUM('pending','accepted')`), `created_at`, `updated_at`. Unique: `uq_connections_pair (from_user_id, to_user_id)`. Index: `idx_connections_to_status`.
-12. **`reports`**: `id` (PK), `resource_id` (FK → `resources.id` SET NULL), `resource_title`, `reported_by` (FK → `users.id` SET NULL), `reason`, `status` (`ENUM('Pending','Dismissed','Resolved (Removed)')`), `created_at`, `resolved_at`. Index: `idx_reports_status`.
+12. **`reports`**: `id` (PK), `report_type` (`ENUM('resource','student')`), `resource_id` (FK → `resources.id` SET NULL), `resource_title` (nullable), `reported_user_id` (FK → `users.id` SET NULL), `reported_by` (FK → `users.id` SET NULL), `reason`, `status` (`ENUM('Pending','Dismissed','Resolved (Removed)','Resolved (Blocked)')`), `pending_dedup_key` (`VARCHAR(100) GENERATED ALWAYS AS (...) VIRTUAL`, `UNIQUE KEY uq_reports_pending_dedup`), `created_at`, `resolved_at`. Indexes: `idx_reports_status`, `idx_reports_type_status`, `idx_reports_reported_user`, `idx_reports_duplicate_check`.
 13. **`notifications`**: `id` (PK), `user_id` (FK), `text`, `type`, `is_read`, `link`, `created_at`. Index: `idx_notifications_user_read`.
 14. **`activities`**: `id` (PK), `user_id` (FK), `text`, `icon`, `created_at`. Index: `idx_activities_user_date`.
 
@@ -414,17 +428,18 @@ Peer Connect does **not** use graph algorithms (BFS/DFS/Dijkstra) or machine lea
 
 | Feature | User Interaction | Frontend Files | Backend Route(s) | DB / Storage | Execution Flow |
 | --- | --- | --- | --- | --- | --- |
-| **Student Registration** | Fill `signup.html` form, select skill/interest chips, submit | `signup.html`, `auth.js`, `storage.js` | `POST /api/v1/auth/register` | `users`, `student_profiles`, `skills`, `student_skills`, `interests`, `student_interests`, `activities` | Validate USN (`01FE25BCS022` format) & fields → check duplicate email/USN (`409`) → `bcrypt.hash` → transaction inserts user (`role='student'`) + profile + tags → `201`. |
+| **Student Registration** | Fill `signup.html` form, optionally upload avatar, select skill/interest chips, submit | `signup.html`, `auth.js`, `storage.js` | `POST /api/v1/auth/register/avatar-upload-url`, `POST /api/v1/auth/register` | `users`, `student_profiles`, `skills`, `interests`, `activities`, Supabase (`avatars/`) | Validate USN (`01FE25BCS022`) & fields → optional signed avatar upload → check duplicate email/USN (`409`) → `bcrypt.hash` → transaction inserts user (`role='student'`) + profile + tags → `201`. |
 | **Student Login & Logout** | Enter Email/USN + password on `login.html`; click Logout in sidebar/topbar | `login.html`, `auth.js`, `main.js`, `storage.js` | `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me` | `users`, `student_profiles` | Verify active user + `bcrypt.compare` → sign JWT → set `pp_token` `HttpOnly` cookie → redirect to `dashboard.html`; logout clears cookie. |
 | **Student Dashboard** | View KPIs, recent resources, suggested peers, incoming requests, notifications | `dashboard.html`, `dashboard.js`, `main.js` | `GET /resources`, `/resources/mine`, `/bookmarks`, `/peers`, `/peers/suggestions`, `/connections/requests`, `/notifications` | `resources`, `bookmarks`, `connections`, `notifications` | Parallel `Promise.all` fetches student's live stats, renders cards, and wires quick accept/reject/bookmark actions. |
-| **Profile Management** | View/edit own profile (`profile.html`) or view peer (`?id=...`); add/remove skills, interests, projects | `profile.html`, `profile.js`, `storage.js` | `GET/PUT /profiles/me`, `GET /profiles/:userId`, `POST/DELETE /profiles/me/skills\|interests`, `POST/PUT/DELETE /profiles/me/projects` | `users`, `student_profiles`, `skills`, `interests`, `student_projects` | Loads `/profiles/me` (or public `/:userId`), persists updates via `PUT`/`POST`/`DELETE`, refreshes UI from DB response. |
+| **Profile & Avatar Management** | View/edit own profile (`profile.html`), upload/remove avatar, or view peer (`?id=...`); add/remove skills, interests, projects | `profile.html`, `profile.js`, `storage.js` | `GET/PUT /profiles/me`, `POST /profiles/me/avatar/upload-url`, `PUT/DELETE /profiles/me/avatar`, `GET /profiles/:userId/avatar`, `GET /profiles/:userId`, `POST/DELETE /profiles/me/skills\|interests`, `POST/PUT/DELETE /profiles/me/projects` | `users`, `student_profiles`, `skills`, `interests`, `student_projects`, Supabase (`avatars/`) | Loads `/profiles/me` (or public `/:userId`), uploads avatars (`<= 5 MB` `PNG`/`JPG`/`JPEG`/`WEBP`) via signed URLs, persists updates, refreshes UI. |
 | **Resource Library** | Search, click category pills, filter by dept/sem/subject/date, sort, bookmark, preview | `resources.html`, `resources.js`, `main.js` | `GET /categories`, `GET /resources`, `GET /resources/:id`, `GET /bookmarks` | `resources`, `categories`, `bookmarks` | Debounced search + filter dropdowns build query params → backend enforces visibility (`Public`, `Department Only`, `Private`) → renders cards. |
 | **Resource Upload** | Drag-drop or pick file (<= 10 MB), fill metadata, submit | `upload-resource.html`, `upload.js`, `storage.js` | `POST /resources/upload-url`, `PUT` Supabase, `POST /resources/confirm` | Supabase `peer-connect-resources` + TiDB `resources`, `activities` | Request signed upload URL → direct `PUT` to Supabase → confirm verifies object & inserts TiDB row. |
 | **Preview & Download** | Click Preview (modal) or Download button on any resource card | `main.js`, `storage.js` | `GET /resources/:id/preview`, `GET /resources/:id/download` | Supabase signed URL + TiDB `resources.downloads` | Backend checks `checkResourceAccess` → issues 60s signed URL (`415` on non-PDF preview; increments `downloads` on download) → browser fetches blob. |
 | **My Uploads** | View own uploads table, edit metadata modal, delete resource | `my-uploads.html`, `my-uploads.js`, `storage.js` | `GET /resources/mine`, `PUT /resources/:id`, `DELETE /resources/:id` | TiDB `resources` + Supabase Storage | Loads owner's `Published` & `Removed` uploads; `PUT` updates metadata; `DELETE` commits DB delete then removes Supabase object. |
 | **Bookmarks** | Click bookmark icon on cards; manage saved items on `bookmarks.html` | `bookmarks.html`, `bookmarks.js`, `resources.js` | `GET /bookmarks`, `POST/DELETE /bookmarks/:resourceId` | `bookmarks`, `resources` | Adds/removes bookmark with visibility check and `409` duplicate guard; updates sidebar badge. |
 | **Peer Connect & Notifications** | Filter peers, inspect match %, send/accept/reject/remove connections, read notifications | `peer-connect.html`, `peers.js`, `main.js` | `GET /peers`, `/peers/suggestions`, `GET/POST/PUT/DELETE /connections*`, `GET/PUT /notifications*` | `users`, `student_profiles`, `connections`, `notifications`, `activities` | Prevents self/duplicate/reverse requests (`409`); atomic accept/reject creates notifications & handshake activities. |
-| **Admin & Super Admin Console** | Sign in at `admin.html`; manage students, resources, categories, reports, and admins | `admin.html`, `admin.js`, `storage.js` | `/api/v1/admin/*` | `users`, `resources`, `categories`, `reports` | `requireRole('admin')` protects console; block/unblock sets `users.is_active`; approve/reject sets `resources.status`; `requireSuperAdmin` gates promote/demote. |
+| **Resource & Student Reporting** | Click **Report** on Resource Library card/preview or **Report Student** on Profile/Peer Details modal | `resources.js`, `profile.js`, `peers.js`, `main.js`, `storage.js` | `POST /api/v1/reports/resources/:resourceId`, `POST /api/v1/reports/students/:userId` | TiDB `reports` (`uq_reports_pending_dedup`) | Validates reason (5–500 chars) + optional details (`<= 1000`), blocks self-reporting/admins, enforces 1 `Pending` report per `(reporter, type, target)` (`409` on duplicates/concurrent races). |
+| **Admin & Super Admin Console** | Sign in at `admin.html`; manage students, resources, categories, unified resource/student reports, and admins | `admin.html`, `admin.js`, `storage.js` | `/api/v1/admin/*` | `users`, `resources`, `categories`, `reports` | `requireRole('admin')` protects console; block/unblock sets `users.is_active`; approve/reject sets `resources.status`; report moderation (`Dismissed`, `Resolved (Removed)`, `Resolved (Blocked)`); `requireSuperAdmin` gates promote/demote. |
 
 ---
 
@@ -439,7 +454,8 @@ Peer Connect does **not** use graph algorithms (BFS/DFS/Dijkstra) or machine lea
 ### Authentication (`Backend/src/routes/auth.routes.ts`)
 | Method | Endpoint | Auth | Request / Response |
 | --- | --- | --- | --- |
-| `POST` | `/api/v1/auth/register` | Public + `registerRateLimiter` | Body: `fullName, usn, email, password, college, department, semester, academicYear, programmingLanguages[], technicalSkills[], interests[], learningGoals?, about?` → `201 { ok, message, user }` |
+| `POST` | `/api/v1/auth/register/avatar-upload-url` | Public + `registerRateLimiter` | Validates registration fields + avatar metadata (`<= 5 MB` `png/jpg/jpeg/webp`) → returns signed Supabase upload URL & signed `avatarUploadToken` |
+| `POST` | `/api/v1/auth/register` | Public + `registerRateLimiter` | Body: `fullName, usn, email, password, college, department, semester, academicYear, programmingLanguages[], technicalSkills[], interests[], learningGoals?, about?, avatarObjectPath?, avatarUploadToken?` → `201 { ok, message, user }` |
 | `POST` | `/api/v1/auth/login` | Public + `loginRateLimiter` | Body: `identifier` (Email or USN), `password`, `rememberMe?` → `200 { ok, message, user, token }` + `Set-Cookie: pp_token` |
 | `POST` | `/api/v1/auth/logout` | Public | Clears `pp_token` cookie → `200 { ok: true, message }` |
 | `GET` | `/api/v1/auth/me` | `requireAuth` | Returns current active user profile → `200 { ok: true, user }` |
@@ -449,6 +465,10 @@ Peer Connect does **not** use graph algorithms (BFS/DFS/Dijkstra) or machine lea
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/profiles/me` | `requireAuth` | Get own complete profile, skills, interests, projects |
 | `PUT` | `/api/v1/profiles/me` | `requireAuth` + `student` | Update `fullName, college, department, semester, academicYear, learningGoals, about` |
+| `POST` | `/api/v1/profiles/me/avatar/upload-url` | `requireAuth` + `student` | Issues signed upload URL for `avatars/u_<id>_...` (`<= 5 MB` `png/jpg/jpeg/webp`) |
+| `PUT` | `/api/v1/profiles/me/avatar` | `requireAuth` + `student` | Verifies Supabase avatar object, updates `avatar_path`, deletes previous avatar |
+| `DELETE` | `/api/v1/profiles/me/avatar` | `requireAuth` + `student` | Clears `avatar_path` and removes avatar from Supabase Storage |
+| `GET` | `/api/v1/profiles/:userId/avatar` | `requireAuth` | Redirects authenticated users to a 300s signed Supabase avatar URL |
 | `POST` | `/api/v1/profiles/me/skills` | `requireAuth` + `student` | Add skill (`{ name, category: 'language' \| 'technical' }`) |
 | `DELETE` | `/api/v1/profiles/me/skills/:skillId` | `requireAuth` + `student` | Remove own skill |
 | `POST` | `/api/v1/profiles/me/interests` | `requireAuth` + `student` | Add interest (`{ name }`) |
@@ -480,6 +500,10 @@ Peer Connect does **not** use graph algorithms (BFS/DFS/Dijkstra) or machine lea
 - **Categories (`category.routes.ts`, Public):** `GET /api/v1/categories`.
 - **Stats (`stats.routes.ts`, Public):** `GET /api/v1/stats/public`.
 
+### Reporting (`Backend/src/routes/report.routes.ts` — `requireAuth` + `requireRole('student')`)
+- `POST /api/v1/reports/resources/:resourceId` — Reports a `Published` resource (validates reason 5–500 chars & optional details `<= 1000`, blocks self-reports & unauthorized `Private`/`Department Only` targets, returns `409` on duplicate/concurrent `Pending` reports).
+- `POST /api/v1/reports/students/:userId` — Reports an active student account (blocks self-reports and admin targets with `400`/`403`, returns `409` on duplicate/concurrent `Pending` reports).
+
 ### Admin (`Backend/src/routes/admin.routes.ts` — `requireAuth` + `requireRole('admin')`)
 - `GET /api/v1/admin/dashboard`
 - `GET /api/v1/admin/resources`, `GET /api/v1/admin/resources/pending`, `PUT /api/v1/admin/resources/:resourceId/approve`, `PUT /api/v1/admin/resources/:resourceId/reject`
@@ -507,12 +531,16 @@ Peer Connect does **not** use graph algorithms (BFS/DFS/Dijkstra) or machine lea
 
 ## 15. Testing and Verification
 
-### Automated Checks & Build Verification
-- **Automated unit test suites:** None (`0` `.test.` / `.spec.` files in the repository).
-- **TypeScript static typecheck (`npm run typecheck`):** Passed (`0` errors).
-- **TypeScript production build (`npm run build`):** Passed (`0` errors, outputs `Backend/dist/`).
-- **Vercel entrypoint check (`tsc --ignoreConfig --noEmit ... api/index.ts`):** Passed (`0` errors).
-- **Frontend JS syntax check (`node --check` on all 11 `Frontend/js/*.js` files):** Passed (`0` errors).
+### Automated Checks & E2E Test Suites
+- **Unit test suites:** None (`0` Jest/Vitest `.test.` / `.spec.` files).
+- **Selenium WebDriver E2E Suites (`SeleniumTests/`):**
+  - `SeleniumTests/test_reporting.py` (`6/6` E2E checks: Report button visibility & own-content hiding across Resource Library, Profile, and Peer Details modal; student & resource report modal submissions; Admin Reports verification).
+  - `SeleniumTests/test_peer_connect.py` (core landing, auth validation, responsive layout, dashboard, loading screen, profile/avatar, and resource upload flows; screenshots stored in `SeleniumTests/UI_ss/`).
+  - `SeleniumTests/test_form.py` (Selenium practice form verification).
+  - Terminal verification screenshots & execution log stored in `SeleniumTests/Terminal_ss/terminal-evidence/selenium-test-results.txt`.
+- **TypeScript static typecheck (`npm run typecheck`) & build (`npm run build`):** Passed (`0` errors, outputs `Backend/dist/`).
+- **Frontend JS syntax check (`node --check` on all `12` `Frontend/js/*.js` files) & Python `py_compile` (`3` `.py` files):** Passed (`0` errors).
+- **Concurrent Reporting Integration Check:** Verified 5-way simultaneous resource and student report submissions against TiDB Cloud (`1 × 201`, `4 × 409`, `1` `Pending` row via `uq_reports_pending_dedup`), multi-reporter submissions, and post-dismissal re-reporting.
 
 ### Verified Runtime & Integration Checks (Performed During Development)
 - `GET /api/v1/health` and `GET /api/v1/health/db` against TiDB Cloud (`peer_portal`) → `200 OK` (both locally and on `https://peer-connect-api.vercel.app`).
@@ -527,9 +555,7 @@ Peer Connect does **not** use graph algorithms (BFS/DFS/Dijkstra) or machine lea
 ## 16. Current Limitations
 
 - **Missing Functionality:**
-  - Server-side profile avatar storage (`signup.html` previews avatars locally; initials are used).
   - Email-based password reset / forgot-password token flow (modal displays a static notice).
-  - Student-submitted resource reporting endpoint/UI (`POST /api/v1/reports`); admins currently manage existing `reports` rows.
   - Outgoing pending connection request cancellation (`DELETE /connections/:id` only removes `accepted` connections).
   - Resource pagination and file-extension filter dropdown in `resources.html`.
 - **Technical Limitations:**
@@ -543,9 +569,8 @@ Peer Connect does **not** use graph algorithms (BFS/DFS/Dijkstra) or machine lea
 
 1. **Real-Time Messaging / Study Groups:** Add WebSockets or polling-based group chat for accepted peer connections.
 2. **Password Recovery & Email Verification:** Integrate an SMTP/transactional email provider (e.g., Resend/Nodemailer) with hashed single-use reset tokens.
-3. **Cloud Avatars in Supabase:** Reuse `createSignedUploadUrl()` for profile avatars under `avatars/<userId>/...`.
-4. **Student Resource Reporting & Pagination:** Add `POST /api/v1/reports` and `LIMIT`/`OFFSET` pagination in `GET /api/v1/resources`.
-5. **Distributed Rate Limiting & Automated Tests:** Add Upstash/Redis store for `express-rate-limit` and Vitest/Supertest CI suites.
+3. **Resource Pagination & Filtering:** Add `LIMIT`/`OFFSET` pagination and file-extension filtering in `GET /api/v1/resources`.
+4. **Distributed Rate Limiting & Unit Tests:** Add Upstash/Redis store for `express-rate-limit` and Vitest/Supertest unit test suites.
 
 ---
 
@@ -565,6 +590,7 @@ Peer Connect does **not** use graph algorithms (BFS/DFS/Dijkstra) or machine lea
    npm run categories:init
    npm run admin:init
    npm run db:migrate-super-admin
+   npm run db:migrate-reports
    ```
 4. **Run Backend:** `npm run dev` (dev) or `npm run build && npm start` (prod).
 5. **Run Frontend:** `cd ../Frontend && python -m http.server 5500` (or VS Code Live Server on port `5500`), then open `http://localhost:5500`.
